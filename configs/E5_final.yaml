@@ -1,0 +1,21 @@
+# D10: the final model. Same recipe as the winning rung (E5), trained on
+# train + test + test_hin now that ranking is done. val stays out for checkpoint
+# selection and the threshold; test_real_unseen stays sealed. Evaluated exactly
+# once, on the official test repo, via scripts/final_eval.py.
+cache_dir: cache/train
+splits_file: cache/splits.parquet
+train_splits: train,test,test_hin
+epochs: 8
+batch_size: 32
+num_workers: 4
+amp_dtype: bf16
+wandb_project: ''
+out_dir: runs
+seed: 1337
+arch: whisper
+indic_oversample: 4.0
+augment: true
+specaug: true
+multitask: true
+aux_weight: 0.3
+name: E5_final

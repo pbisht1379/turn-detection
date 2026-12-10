@@ -1,0 +1,14 @@
+cache_dir: cache/train
+splits_file: cache/splits.parquet
+epochs: 8
+batch_size: 32
+num_workers: 4
+amp_dtype: bf16
+wandb_project: ''
+out_dir: runs
+seed: 1337
+arch: whisper
+indic_oversample: 4.0
+augment: true
+specaug: true
+name: E4_augment

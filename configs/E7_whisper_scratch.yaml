@@ -1,0 +1,13 @@
+cache_dir: cache/train
+splits_file: cache/splits.parquet
+epochs: 10
+batch_size: 32
+num_workers: 4
+amp_dtype: bf16
+wandb_project: ''
+out_dir: runs
+seed: 1337
+arch: whisper
+from_scratch: true
+encoder_lr: 0.0003
+name: E7_whisper_scratch

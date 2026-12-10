@@ -1,0 +1,2222 @@
+<title>Hinglish Turn Detection</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+
+<style>
+/* ── tokens ─────────────────────────────────────────────────────────────
+   Palette borrowed from the magma colormap every mel-spectrogram in this
+   project is plotted in: wine-plum for identity, ember-amber for data,
+   and two semantic colours that encode the project's own cost asymmetry
+   (teal = safe to respond, crimson = talked over the user).            */
+:root {
+  --ground:      #F7F4F6;
+  --surface:     #FFFFFF;
+  --surface-2:   #FBF7FA;
+  --ink:         #1D141E;
+  --ink-2:       #453A47;
+  --muted:       #6E5F70;
+  --rule:        #E5DBE3;
+  --rule-soft:   #EFE8EE;
+  --accent:      #7B2C57;
+  --accent-ink:  #7B2C57;
+  --accent-soft: #F5E6EE;
+  --amber:       #A8641A;
+  --amber-soft:  #FAEEDD;
+  --teal:        #266453;
+  --crimson:     #A32720;
+  --code-bg:     #FBF7FA;
+  --shadow:      0 1px 2px rgba(29,20,30,.05), 0 8px 24px -12px rgba(29,20,30,.12);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ground:      #141017;
+    --surface:     #1C1622;
+    --surface-2:   #221B28;
+    --ink:         #EEE6EC;
+    --ink-2:       #CFC2CD;
+    --muted:       #A0919F;
+    --rule:        #342B3A;
+    --rule-soft:   #2A2230;
+    --accent:      #E795BB;
+    --accent-ink:  #F0AECB;
+    --accent-soft: #2E1F2A;
+    --amber:       #E0A65A;
+    --amber-soft:  #2C2318;
+    --teal:        #6BC0A2;
+    --crimson:     #EE8478;
+    --code-bg:     #191322;
+    --shadow:      0 1px 2px rgba(0,0,0,.4), 0 10px 28px -14px rgba(0,0,0,.7);
+  }
+}
+:root[data-theme="dark"] {
+  --ground:      #141017;
+  --surface:     #1C1622;
+  --surface-2:   #221B28;
+  --ink:         #EEE6EC;
+  --ink-2:       #CFC2CD;
+  --muted:       #A0919F;
+  --rule:        #342B3A;
+  --rule-soft:   #2A2230;
+  --accent:      #E795BB;
+  --accent-ink:  #F0AECB;
+  --accent-soft: #2E1F2A;
+  --amber:       #E0A65A;
+  --amber-soft:  #2C2318;
+  --teal:        #6BC0A2;
+  --crimson:     #EE8478;
+  --code-bg:     #191322;
+  --shadow:      0 1px 2px rgba(0,0,0,.4), 0 10px 28px -14px rgba(0,0,0,.7);
+}
+
+/* ── base ──────────────────────────────────────────────────────────── */
+* { box-sizing: border-box; }
+body {
+  background: var(--ground);
+  color: var(--ink);
+  font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 16.5px;
+  line-height: 1.68;
+  margin: 0;
+  -webkit-font-smoothing: antialiased;
+}
+::selection { background: var(--accent-soft); color: var(--ink); }
+a { color: var(--accent-ink); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+a:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px;
+}
+
+/* ── shell ─────────────────────────────────────────────────────────── */
+.shell { display: block; max-width: 1320px; margin: 0 auto; padding: 0 24px 120px; }
+@media (min-width: 1080px) {
+  .shell { display: grid; grid-template-columns: 232px minmax(0,1fr); gap: 56px; padding: 0 40px 140px; }
+}
+main { min-width: 0; }
+.col { max-width: 68ch; }
+.wide { max-width: 100%; }
+
+/* ── nav ───────────────────────────────────────────────────────────── */
+nav.toc { display: none; }
+@media (min-width: 1080px) {
+  nav.toc {
+    display: block; position: sticky; top: 0; align-self: start;
+    max-height: 100vh; overflow-y: auto; padding: 44px 0 40px;
+    font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12.5px;
+  }
+  nav.toc .grp {
+    display: block; text-transform: uppercase; letter-spacing: .1em;
+    color: var(--muted); font-size: 10.5px; margin: 22px 0 8px;
+  }
+  nav.toc a {
+    display: block; padding: 3px 0 3px 12px; color: var(--ink-2);
+    text-decoration: none; border-left: 2px solid var(--rule);
+    line-height: 1.42;
+  }
+  nav.toc a:hover { color: var(--accent-ink); border-left-color: var(--accent); }
+  nav.toc a .n { color: var(--muted); margin-right: 7px; }
+}
+
+/* ── masthead ──────────────────────────────────────────────────────── */
+header.mast { padding: 68px 0 0; max-width: 68ch; }
+.eyebrow {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11px; letter-spacing: .16em; text-transform: uppercase;
+  color: var(--accent-ink); margin: 0 0 18px;
+}
+h1 {
+  font-family: Spectral, Georgia, serif; font-weight: 700;
+  font-size: clamp(2.5rem, 5.6vw, 3.9rem); line-height: 1.05;
+  letter-spacing: -.017em; margin: 0 0 20px; text-wrap: balance;
+}
+.standfirst {
+  font-family: Spectral, Georgia, serif; font-size: 1.28rem; line-height: 1.55;
+  color: var(--ink-2); margin: 0 0 30px; text-wrap: pretty;
+}
+.mast-meta {
+  display: flex; flex-wrap: wrap; gap: 8px 10px;
+  font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11.5px;
+  border-top: 1px solid var(--rule); padding-top: 20px; margin-bottom: 8px;
+}
+.mast-meta span {
+  border: 1px solid var(--rule); border-radius: 2px; padding: 3px 8px;
+  color: var(--muted); background: var(--surface);
+}
+
+/* ── sections ──────────────────────────────────────────────────────── */
+section { padding-top: 62px; scroll-margin-top: 16px; }
+.sec-head { max-width: 68ch; margin-bottom: 26px; }
+.sec-num {
+  font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11px;
+  letter-spacing: .16em; text-transform: uppercase; color: var(--muted);
+  display: flex; align-items: center; gap: 10px; margin-bottom: 12px;
+}
+.sec-num::after { content: ""; height: 1px; flex: 1; background: var(--rule); }
+h2 {
+  font-family: Spectral, Georgia, serif; font-weight: 600;
+  font-size: clamp(1.75rem, 3.3vw, 2.3rem); line-height: 1.16;
+  letter-spacing: -.012em; margin: 0 0 12px; text-wrap: balance;
+}
+h3 {
+  font-family: Spectral, Georgia, serif; font-weight: 600; font-size: 1.31rem;
+  line-height: 1.3; margin: 40px 0 10px; max-width: 68ch; text-wrap: balance;
+}
+h4 {
+  font-family: "IBM Plex Sans", sans-serif; font-weight: 600; font-size: 1rem;
+  margin: 28px 0 8px; max-width: 68ch; color: var(--ink);
+}
+p { margin: 0 0 17px; max-width: 68ch; text-wrap: pretty; }
+ul, ol { max-width: 68ch; margin: 0 0 17px; padding-left: 22px; }
+li { margin-bottom: 8px; }
+li::marker { color: var(--muted); }
+strong { font-weight: 600; }
+hr { border: 0; border-top: 1px solid var(--rule); margin: 44px 0; max-width: 68ch; }
+
+/* ── the two registers ─────────────────────────────────────────────── */
+.plain {
+  background: var(--accent-soft); border-radius: 3px;
+  padding: 20px 24px 6px; margin: 0 0 22px; max-width: 68ch;
+  border-left: 2px solid var(--accent);
+}
+.plain > .lbl {
+  font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 10.5px;
+  letter-spacing: .15em; text-transform: uppercase; color: var(--accent-ink);
+  display: block; margin-bottom: 9px;
+}
+.plain p:last-child { margin-bottom: 16px; }
+.plain p { color: var(--ink); }
+
+.why {
+  border-left: 2px solid var(--amber); padding: 2px 0 2px 20px;
+  margin: 0 0 22px; max-width: 68ch;
+}
+.why > .lbl {
+  font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 10.5px;
+  letter-spacing: .15em; text-transform: uppercase; color: var(--amber);
+  display: block; margin-bottom: 7px;
+}
+.why p:last-child { margin-bottom: 0; }
+
+.flag {
+  border: 1px solid var(--rule); border-top: 3px solid var(--crimson);
+  background: var(--surface); border-radius: 3px;
+  padding: 18px 22px 4px; margin: 0 0 22px; max-width: 68ch;
+  box-shadow: var(--shadow);
+}
+.flag > .lbl {
+  font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 10.5px;
+  letter-spacing: .15em; text-transform: uppercase; color: var(--crimson);
+  display: block; margin-bottom: 8px;
+}
+
+/* ── code ──────────────────────────────────────────────────────────── */
+code {
+  font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: .875em;
+  background: var(--code-bg); border: 1px solid var(--rule-soft);
+  border-radius: 2px; padding: .08em .34em;
+}
+pre {
+  font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 13px;
+  line-height: 1.6; background: var(--code-bg); color: var(--ink);
+  border: 1px solid var(--rule); border-radius: 3px;
+  padding: 16px 18px; margin: 0 0 22px; max-width: 900px;
+  overflow-x: auto;
+}
+pre code { background: none; border: 0; padding: 0; font-size: inherit; }
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent-ink); }
+pre .s { color: var(--teal); }
+
+/* ── tables ────────────────────────────────────────────────────────── */
+.tw { overflow-x: auto; margin: 0 0 10px; max-width: 100%; padding-bottom: 2px; }
+table {
+  border-collapse: collapse; font-size: 13.5px; min-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+th, td { padding: 8px 14px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--rule-soft); }
+th {
+  font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 10.5px;
+  letter-spacing: .09em; text-transform: uppercase; color: var(--muted);
+  font-weight: 500; border-bottom: 1px solid var(--rule); vertical-align: bottom;
+}
+td.num, th.num { text-align: right; font-family: "IBM Plex Mono", ui-monospace, monospace; }
+tbody tr:last-child td { border-bottom: 1px solid var(--rule); }
+tr.hi td { background: var(--accent-soft); }
+tr.hi td:first-child { font-weight: 600; }
+td .win { color: var(--teal); font-weight: 600; }
+td .lose { color: var(--crimson); font-weight: 600; }
+caption {
+  caption-side: bottom; text-align: left; font-size: 12.5px; color: var(--muted);
+  padding-top: 10px; max-width: 68ch; line-height: 1.5;
+}
+
+/* ── figures ───────────────────────────────────────────────────────── */
+figure { margin: 0 0 26px; max-width: 900px; }
+figure svg {
+  display: block; width: 100%; max-width: 100%; height: auto;
+  background: var(--surface); border: 1px solid var(--rule); border-radius: 3px;
+  color: var(--ink);
+}
+figcaption {
+  font-size: 12.5px; color: var(--muted); padding-top: 10px; max-width: 68ch;
+  line-height: 1.5;
+}
+.fw { max-width: 900px; overflow-x: auto; }
+
+/* ── misc bits ─────────────────────────────────────────────────────── */
+.kv {
+  display: grid; grid-template-columns: max-content 1fr; gap: 4px 20px;
+  font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 13px;
+  border-left: 1px solid var(--rule); padding-left: 18px; margin: 0 0 22px;
+  max-width: 68ch;
+}
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; }
+.stats {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  gap: 1px; background: var(--rule); border: 1px solid var(--rule);
+  border-radius: 3px; margin: 0 0 26px; max-width: 900px; overflow: hidden;
+}
+.stat { background: var(--surface); padding: 15px 17px; }
+.stat .v {
+  font-family: Spectral, Georgia, serif; font-size: 1.62rem; font-weight: 600;
+  line-height: 1.1; font-variant-numeric: tabular-nums; display: block;
+}
+.stat .l {
+  font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 10.5px;
+  letter-spacing: .07em; text-transform: uppercase; color: var(--muted);
+  display: block; margin-top: 6px; line-height: 1.4;
+}
+details {
+  border: 1px solid var(--rule); border-radius: 3px; background: var(--surface);
+  padding: 0 18px; margin: 0 0 22px; max-width: 68ch;
+}
+summary {
+  cursor: pointer; padding: 13px 0; font-weight: 500; font-size: 14.5px;
+  list-style-position: outside;
+}
+details[open] summary { border-bottom: 1px solid var(--rule-soft); margin-bottom: 15px; }
+details > :last-child { margin-bottom: 15px; }
+footer.end {
+  border-top: 1px solid var(--rule); margin-top: 76px; padding-top: 26px;
+  max-width: 68ch; font-size: 13.5px; color: var(--muted);
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+
+<div class="shell">
+
+<nav class="toc" aria-label="Contents">
+  <span class="grp">Problem</span>
+  <a href="#p0"><span class="n">00</span>What we are building</a>
+  <a href="#p1"><span class="n">01</span>Why not a VAD</a>
+  <a href="#p2"><span class="n">02</span>The asymmetric cost</a>
+  <span class="grp">Data</span>
+  <a href="#p3"><span class="n">03</span>Metadata first</a>
+  <a href="#p4"><span class="n">04</span>What the recon found</a>
+  <a href="#p5"><span class="n">05</span>Building the cache</a>
+  <a href="#p6"><span class="n">06</span>Group-aware splits</a>
+  <span class="grp">Signal</span>
+  <a href="#p7"><span class="n">07</span>Right-alignment</a>
+  <a href="#p8"><span class="n">08</span>The log-mel front end</a>
+  <span class="grp">Models</span>
+  <a href="#p9"><span class="n">09</span>Model A — Whisper</a>
+  <a href="#p10"><span class="n">10</span>The latency trick</a>
+  <a href="#p11"><span class="n">11</span>Attention pooling</a>
+  <a href="#p12"><span class="n">12</span>Multi-task heads</a>
+  <a href="#p13"><span class="n">13</span>Model B — conv-GRU</a>
+  <span class="grp">Training</span>
+  <a href="#p14"><span class="n">14</span>The loss</a>
+  <a href="#p15"><span class="n">15</span>Optimiser schedule</a>
+  <a href="#p16"><span class="n">16</span>Weighted sampling</a>
+  <a href="#p17"><span class="n">17</span>Augmentation</a>
+  <span class="grp">Measurement</span>
+  <a href="#p18"><span class="n">18</span>The metric</a>
+  <a href="#p19"><span class="n">19</span>The threshold</a>
+  <a href="#p20"><span class="n">20</span>E0, the floor</a>
+  <a href="#p21"><span class="n">21</span>The ablation ladder</a>
+  <a href="#p22"><span class="n">22</span>Reading the results</a>
+  <span class="grp">Shipping</span>
+  <a href="#p23"><span class="n">23</span>ONNX and int8</a>
+  <a href="#p24"><span class="n">24</span>The latency result</a>
+  <a href="#p25"><span class="n">25</span>Inference and demo</a>
+  <span class="grp">Rigour</span>
+  <a href="#p26"><span class="n">26</span>The smoke test</a>
+  <a href="#p27"><span class="n">27</span>Open problems</a>
+  <a href="#p28"><span class="n">28</span>Command reference</a>
+</nav>
+
+<main>
+
+<header class="mast">
+  <p class="eyebrow">Project documentation · plain English &amp; technical</p>
+  <h1>Hinglish Turn Detection</h1>
+  <p class="standfirst">Teaching a machine to hear the difference between “I’m done talking”
+  and “I’m thinking” — in Hindi-English code-switched speech, from the sound alone,
+  in the last eight seconds before a pause.</p>
+  <div class="mast-meta">
+    <span>270,946 clips surveyed</span>
+    <span>120,000 cached</span>
+    <span>7.86M params</span>
+    <span>6 experiments run</span>
+    <span>93.8% test accuracy</span>
+  </div>
+</header>
+
+<section id="p0">
+  <div class="sec-head">
+    <div class="sec-num">00 — The problem</div>
+    <h2>What we are actually building</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>When you talk to a voice assistant, something has to decide the moment you
+    have finished speaking so the assistant can reply. Most systems use a stopwatch:
+    “if there has been silence for 700 milliseconds, they must be done.” That is a
+    terrible rule. People pause mid-sentence to think, and they finish sentences
+    without any dramatic silence at all.</p>
+    <p>We are building a small model that listens to the <em>last eight seconds</em>
+    of what you said and answers one question: <strong>are they finished, or are they
+    still thinking?</strong> It does this from sound alone — no transcript, no words —
+    by learning what a finished sentence <em>sounds like</em> versus what a hesitation
+    sounds like.</p>
+  </div>
+
+  <p>Technically: this is a binary sequence classification problem over raw audio.
+  The input is an 8-second, 16 kHz mono waveform ending at a candidate pause. The
+  output is a single scalar — <code>P(turn complete)</code> — thresholded into a
+  decision. The label comes from the dataset column <code>endpoint_bool</code>:
+  <code>True</code> means the turn is complete and the agent should respond,
+  <code>False</code> means keep listening.</p>
+
+  <p>The whole system has to be small and fast enough to sit inside a live
+  conversation loop, next to a speech recogniser, on a CPU. That constraint —
+  “tiny” — is not a nice-to-have; it eliminates most of the obvious model choices
+  before we start.</p>
+
+  <div class="why">
+    <span class="lbl">Why audio-only, not text</span>
+    <p>The obvious alternative is to run speech-to-text and ask a language model
+    whether the sentence is grammatically finished. That fails for three reasons.
+    It is <strong>too slow</strong> — you pay for ASR before you can even begin
+    deciding. It <strong>throws away the evidence</strong> — the pitch fall, the
+    vowel stretch, and the breath are exactly the cues that distinguish a finished
+    turn, and text erases all of them. And in Hinglish it is <strong>unreliable</strong>
+    — ASR on code-switched Hindi-English is itself error-prone, so you would be
+    building a decision on top of a shaky transcript.</p>
+  </div>
+</section>
+
+<section id="p1">
+  <div class="sec-head">
+    <div class="sec-num">01 — The problem</div>
+    <h2>Why this is not just a voice activity detector</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>A VAD (voice activity detector) answers a much dumber question: “is there
+    sound coming in right now, and is it speech?” It cannot tell you anything about
+    <em>meaning</em> or <em>completion</em>. Pairing a VAD with a fixed timer is how
+    almost every voice product works today, and it is wrong in both directions —
+    it interrupts you when you pause to think, and it leaves dead air when you
+    clearly finished.</p>
+  </div>
+
+  <p>A VAD outputs a per-frame speech/non-speech probability. The standard endpointing
+  policy is: when the VAD has reported non-speech for <em>N</em> consecutive
+  milliseconds, declare the turn over. That is a single hard-coded hyperparameter
+  standing in for a genuinely hard perceptual judgement.</p>
+
+  <figure>
+    <svg viewBox="0 0 880 264" role="img" aria-label="Two utterances shown as waveform timelines: a fixed 700 millisecond timeout interrupts a thinking pause but reacts too slowly to a finished sentence, while the learned model decides correctly in both cases.">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="currentColor"/>
+        </marker>
+      </defs>
+
+      <text x="24" y="26" font-family="IBM Plex Mono, monospace" font-size="10.5" letter-spacing="1.2" fill="currentColor" opacity=".55">CASE A — SPEAKER IS STILL THINKING</text>
+      <text x="24" y="52" font-family="IBM Plex Sans, sans-serif" font-size="13" fill="currentColor">“mera account number… 4 5 6…”</text>
+
+      <rect x="24" y="64" width="330" height="20" rx="2" fill="currentColor" opacity=".2"/>
+      <rect x="354" y="64" width="150" height="20" rx="2" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="3 3" opacity=".45"/>
+      <rect x="504" y="64" width="120" height="20" rx="2" fill="currentColor" opacity=".2"/>
+      <text x="379" y="78" font-family="IBM Plex Mono, monospace" font-size="10" fill="currentColor" opacity=".6">pause 700 ms</text>
+
+      <line x1="504" y1="96" x2="504" y2="118" stroke="#A32720" stroke-width="1.5"/>
+      <circle cx="504" cy="96" r="3.5" fill="#A32720"/>
+      <text x="512" y="115" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#A32720">timer fires → agent interrupts</text>
+
+      <line x1="624" y1="96" x2="624" y2="118" stroke="#266453" stroke-width="1.5"/>
+      <circle cx="624" cy="96" r="3.5" fill="#266453"/>
+      <text x="632" y="115" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#266453">model: wait</text>
+
+      <line x1="24" y1="146" x2="856" y2="146" stroke="currentColor" stroke-width="1" opacity=".18"/>
+
+      <text x="24" y="176" font-family="IBM Plex Mono, monospace" font-size="10.5" letter-spacing="1.2" fill="currentColor" opacity=".55">CASE B — SPEAKER IS FINISHED</text>
+      <text x="24" y="202" font-family="IBM Plex Sans, sans-serif" font-size="13" fill="currentColor">“haan, theek hai.”</text>
+
+      <rect x="24" y="214" width="180" height="20" rx="2" fill="currentColor" opacity=".2"/>
+      <rect x="204" y="214" width="150" height="20" rx="2" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="3 3" opacity=".45"/>
+      <text x="229" y="228" font-family="IBM Plex Mono, monospace" font-size="10" fill="currentColor" opacity=".6">700 ms dead air</text>
+
+      <line x1="204" y1="214" x2="204" y2="196" stroke="#266453" stroke-width="1.5"/>
+      <circle cx="204" cy="196" r="3.5" fill="#266453"/>
+      <text x="212" y="193" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#266453">model: respond now (~100 ms)</text>
+
+      <line x1="354" y1="234" x2="354" y2="252" stroke="#A32720" stroke-width="1.5"/>
+      <circle cx="354" cy="234" r="3.5" fill="#A32720"/>
+      <text x="362" y="250" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#A32720">timer fires → conversation feels sluggish</text>
+    </svg>
+    <figcaption>The same 700 ms rule produces opposite failures on the two utterances.
+    Shaded bars are speech; dashed bars are silence. The learned model moves the decision
+    point in both cases because it reads <em>how</em> the speech stopped, not just
+    <em>that</em> it stopped.</figcaption>
+  </figure>
+
+  <p>What the model listens to instead: the final-syllable pitch contour, vowel
+  elongation, the shape of the energy decay, filler phonetics, and audible breath.
+  These are prosodic features — properties of <em>how</em> something is said. A falling
+  pitch at the end of a phrase usually marks completion; a sustained or rising one
+  usually marks continuation.</p>
+
+  <h3>Why Hinglish is its own problem</h3>
+
+  <p>“Just use an English turn detector” fails on Hindi-English code-switched speech
+  for five structural reasons:</p>
+
+  <ol>
+    <li><strong>SOV word order.</strong> Hindi puts the verb — which carries the
+    completion cue — at the end of the sentence. A model trained on English SVO
+    prosody has learned a template that fires in the wrong place.</li>
+    <li><strong>Mid-sentence code-switching.</strong> “toh basically मुझे ये चाहिए ki
+    the delivery…” flips acoustic register partway through. The speaker's pitch range,
+    rhythm, and phoneme inventory all change mid-utterance.</li>
+    <li><strong>A different filler inventory.</strong> <em>matlab</em>, <em>yaani</em>,
+    <em>woh</em>, <em>aa…</em>, <em>ek minute</em>. These signal <strong>incomplete</strong>
+    — yet several of them <em>fall</em> in pitch, which a naive model reads as
+    <strong>complete</strong>. This is the single most dangerous confusion.</li>
+    <li><strong>Tag particles.</strong> “…hai na?”, “…theek hai?” are complete turns
+    but end on a <em>rise</em> — the opposite of the English completion cue.</li>
+    <li><strong>Elongation as hesitation.</strong> “mujheee…” — sustained energy, no
+    pitch fall, clearly not finished.</li>
+  </ol>
+
+  <p>Items 3 and 5 are what this project specifically targets, and the dataset's
+  <code>endfiller</code> annotation lets us measure that target directly rather than
+  claiming it.</p>
+</section>
+
+<section id="p2">
+  <div class="sec-head">
+    <div class="sec-num">02 — The problem</div>
+    <h2>The cost of being wrong is lopsided</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>There are two ways to get this wrong, and they are not equally bad. If the
+    model says “done” when you were mid-thought, the assistant <strong>talks over
+    you</strong> — the single most infuriating thing a voice product can do. If the
+    model says “not done” when you actually were, you just wait a bit longer for the
+    reply. Annoying, but survivable, and a backup timer catches it.</p>
+    <p>So we should not optimise for “how often is it right.” We should optimise for
+    “how rarely does it interrupt, given that it is not allowed to be more than a
+    little bit slow.”</p>
+  </div>
+
+  <div class="tw">
+  <table>
+    <thead><tr><th>Error</th><th>What the user experiences</th><th>Recovery</th><th>Severity</th></tr></thead>
+    <tbody>
+      <tr><td><strong>False positive</strong><br><span style="color:var(--muted)">says complete, was not</span></td>
+          <td>Agent speaks over the user mid-sentence</td>
+          <td>None — the turn is ruined</td>
+          <td><span class="lose">Severe</span></td></tr>
+      <tr><td><strong>False negative</strong><br><span style="color:var(--muted)">says incomplete, was complete</span></td>
+          <td>A beat of extra silence before the reply</td>
+          <td>Fallback timeout fires</td>
+          <td><span class="win">Mild</span></td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="why">
+    <span class="lbl">Why this changes the headline metric</span>
+    <p>Because the costs are asymmetric, plain accuracy is the wrong number to
+    report — it weights both errors equally, which contradicts the product. The
+    headline metric here is <strong>FPR@FNR5</strong>: the false-positive rate you can
+    achieve while holding the false-negative rate at or below 5%. Read it as
+    “how often does it interrupt, if we insist it is late at most 5% of the time.”
+    Lower is better. Everything in the codebase — the threshold policy, the model
+    selection criterion, the plots — is arranged around this one number.</p>
+  </div>
+
+  <p>Concretely, <code>turndet/metrics.py::fpr_at_fnr</code> sweeps the ROC curve,
+  masks it to the region where FNR ≤ target, and returns the lowest FPR in that region
+  along with the threshold that achieves it. The same function is reused to <em>pick</em>
+  the deployment threshold, which keeps the metric and the operating point in sync
+  by construction.</p>
+</section>
+
+<section id="p3">
+  <div class="sec-head">
+    <div class="sec-num">03 — Data</div>
+    <h2>Metadata first, audio second</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>The dataset is 41 gigabytes. Before downloading any of that, we wanted to know
+    what is actually in it — how many clips, what languages, how many are real
+    recordings versus computer-generated speech. Downloading 41 GB just to count rows
+    would take hours and might reveal that the dataset is unsuitable.</p>
+    <p>Luckily the file format lets you download <em>just the label columns</em> and
+    skip the audio. So we pulled 9.8 MB instead of 41 GB and learned everything we
+    needed in a few minutes.</p>
+  </div>
+
+  <dl class="kv">
+    <dt>source</dt><dd>pipecat-ai/smart-turn-data-v3.2-train (Hugging Face)</dd>
+    <dt>rows</dt><dd>270,946 clips</dd>
+    <dt>size</dt><dd>41.4 GB with audio</dd>
+    <dt>languages</dt><dd>23</dd>
+    <dt>source corpora</dt><dd>12</dd>
+    <dt>label</dt><dd>endpoint_bool — True = turn complete</dd>
+    <dt>aux labels</dt><dd>midfiller, endfiller, synthetic, language, dataset</dd>
+  </dl>
+
+  <p>The mechanism is <strong>columnar storage</strong>. Parquet lays data out by
+  column, not by row, so a reader can fetch the byte ranges for seven small columns
+  and never touch the <code>audio</code> column that accounts for essentially all the
+  size. <code>turndet/data/metadata.py</code> opens each remote shard through
+  <code>HfFileSystem</code>, reads only <code>META_COLS</code>, and concatenates:</p>
+
+  <pre><code><span class="c"># turndet/data/metadata.py</span>
+with fs.open(shard, <span class="s">"rb"</span>) as fh:
+    pf = pq.ParquetFile(fh)
+    cols = [c <span class="k">for</span> c <span class="k">in</span> META_COLS <span class="k">if</span> c <span class="k">in</span> pf.schema_arrow.names]
+    tbl = pf.read(columns=cols)          <span class="c"># audio column never touched</span>
+df = tbl.to_pandas()
+df[<span class="s">"shard"</span>] = shard
+df[<span class="s">"row_in_shard"</span>] = range(len(df))</code></pre>
+
+  <p>Note the two synthesised columns. <code>shard</code> and <code>row_in_shard</code>
+  form a stable coordinate for every row, so that once we decide <em>which</em> clips
+  we want, the cache builder can go back and fetch exactly those and nothing else.
+  Recording that address at survey time is what makes the two-phase design work.</p>
+
+  <div class="why">
+    <span class="lbl">Why survey before committing</span>
+    <p>Day-0 recon is the cheapest possible risk reduction. It costs minutes and it
+    determines whether the whole project is viable. In this case it surfaced three
+    facts that changed the design — and one that invalidated a headline claim. That
+    is covered next.</p>
+  </div>
+</section>
+
+<section id="p4">
+  <div class="sec-head">
+    <div class="sec-num">04 — Data</div>
+    <h2>What the reconnaissance actually found</h2>
+  </div>
+
+  <p>The report lives in <a href="#p4">results/data_recon.md</a>. Four findings
+  mattered.</p>
+
+  <div class="stats">
+    <div class="stat"><span class="v">49.6%</span><span class="l">labelled complete<br>well balanced</span></div>
+    <div class="stat"><span class="v">82.4%</span><span class="l">synthetic (TTS)<br>not real speech</span></div>
+    <div class="stat"><span class="v">20.6%</span><span class="l">filler labels<br>missing entirely</span></div>
+    <div class="stat"><span class="v">0</span><span class="l">real Hindi clips<br>in the whole set</span></div>
+  </div>
+
+  <h3>Finding 1 — the class balance is fine</h3>
+  <p>49.6% of rows are <code>endpoint_bool = True</code>. No resampling is needed just
+  to fix class imbalance, which removes one common source of complication.</p>
+
+  <h3>Finding 2 — most of it is synthetic speech</h3>
+  <p>82.4% of clips are TTS output, dominated by two Google Chirp3 corpora (146,627 and
+  67,646 rows). Only 47,603 rows are real human audio, and those come from four
+  English-only corpora (<code>liva_1</code>, <code>midcentury_1</code>,
+  <code>mundo_1</code>, <code>human_5</code>).</p>
+
+  <div class="why">
+    <span class="lbl">Why this forces a reporting change</span>
+    <p>Training on TTS and evaluating on TTS is self-deception: synthetic speech has
+    regular, learnable prosody that real speech does not. So every evaluation table in
+    this project breaks out a <code>real audio only</code> slice separately. If the two
+    numbers diverge badly, we know we have learned a TTS artefact rather than a speech
+    cue.</p>
+  </div>
+
+  <h3>Finding 3 — missing filler labels are not negative filler labels</h3>
+  <p>55,881 rows have <code>midfiller</code> and <code>endfiller</code> set to NULL.
+  Whole source corpora simply never carried the field. The naive move — read NULL as
+  <code>False</code> — would teach an auxiliary head that 20.6% of the data
+  “definitely has no filler,” when in truth nobody ever looked.</p>
+
+  <p>This is handled in three coordinated places:</p>
+  <ul>
+    <li><code>metadata.py::tri_state()</code> splits a nullable boolean into
+    <em>(is_true, is_false, missing)</em> and never collapses the third.</li>
+    <li><code>build_cache.py</code> writes an explicit <code>has_filler</code> boolean
+    per row into the cache index.</li>
+    <li><code>train.py::masked_bce()</code> applies the auxiliary loss only where
+    <code>has_filler</code> is true, dividing by the count of annotated rows rather
+    than the batch size.</li>
+  </ul>
+
+  <p>The reporting layer respects it too: <code>metrics.py::slice_report</code> emits
+  a <code>filler unannotated</code> slice rather than folding those rows into
+  <code>endfiller=False</code>.</p>
+
+  <div class="flag">
+    <span class="lbl">Finding 4 — the one that hurt</span>
+    <p><strong>All 47,603 real-audio rows are filler-unannotated, and there are zero
+    real Hindi clips.</strong> Every one of the 12,006 Hindi rows comes from
+    <code>chirp3_1</code>, which is 100% synthetic.</p>
+    <p>This has two direct consequences that are carried forward honestly throughout
+    the project. First, every filler-conditioned result describes <em>synthetic audio
+    only</em>. Second, the <code>test_hin_real</code> holdout — designed as the final,
+    touched-once evaluation and described in the README as “the number the project
+    actually cares about” — <strong>contains zero rows</strong>. It cannot be evaluated,
+    and it never was.</p>
+  </div>
+
+  <h3>Finding 5 — the filler label is deterministic</h3>
+  <p>The recon table reports <code>P(complete | endfiller=True) = 0.0%</code> across
+  all 72,052 such rows. Not “low” — exactly zero. In this dataset, a filler at the end
+  of the clip <em>always</em> means the turn is incomplete.</p>
+
+  <div class="why">
+    <span class="lbl">Why this matters for interpreting results later</span>
+    <p>It means the <code>endfiller=True</code> evaluation slice contains no positive
+    examples at all. Accuracy on that slice is therefore exactly <code>1 − FPR</code>,
+    not a balanced accuracy, and a model can score well on it by learning “detect the
+    filler sound” rather than “understand turn completion.” The headline
+    <code>acc_endfiller</code> number is still the right thing to track — it is
+    precisely the Hinglish failure mode — but it is a one-sided measurement and should
+    be read that way. Section 22 returns to this.</p>
+  </div>
+</section>
+
+<section id="p5">
+  <div class="sec-head">
+    <div class="sec-num">05 — Data</div>
+    <h2>Selecting a subset and building the waveform cache</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>We do not have the compute budget to train on all 271,000 clips, so we pick
+    120,000 — but not at random. We take every Indian-language clip and every real
+    human recording first, because those are the scarce and valuable ones, then fill
+    the remaining space with a fair sample of everything else.</p>
+    <p>Then we store all that audio in one enormous file with a little index that says
+    “clip 4,127 starts at byte 91,224,880 and is 6.2 seconds long.” This is much faster
+    to read during training than 120,000 separate files.</p>
+  </div>
+
+  <h3>Subset selection</h3>
+  <p><code>build_cache.py::select_subset</code> uses a strict priority order:</p>
+  <ol>
+    <li><strong>Every Indic-language row</strong> — our target domain, and only 22% of
+    what we keep even after prioritising it.</li>
+    <li><strong>Every real (non-synthetic) row</strong> — the scarcest and most
+    valuable audio in the dataset.</li>
+    <li><strong>A proportionally-allocated sample of the rest</strong>, stratified by
+    <code>(dataset, language, endpoint_bool)</code> so no single TTS voice or class
+    dominates the remainder.</li>
+  </ol>
+
+  <p>The stratification is deliberate rather than a uniform random draw. Sampling
+  uniformly from a pool that is 54% <code>chirp3_1</code> would reproduce that skew;
+  allocating <em>within</em> each <code>(source, language, label)</code> group at the
+  same rate preserves the group structure while shrinking the total.</p>
+
+  <h3>The cache format</h3>
+
+  <figure>
+    <svg viewBox="0 0 880 210" role="img" aria-label="The cache is one flat int16 file of concatenated waveforms, with a parquet index giving each clip a byte offset and length, plus its labels.">
+      <defs>
+        <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="currentColor"/>
+        </marker>
+      </defs>
+
+      <text x="24" y="28" font-family="IBM Plex Mono, monospace" font-size="11" letter-spacing="1" fill="currentColor" opacity=".55">index.parquet — 5.7 MB</text>
+      <rect x="24" y="40" width="330" height="86" rx="3" fill="none" stroke="currentColor" stroke-width="1" opacity=".55"/>
+      <line x1="24" y1="62" x2="354" y2="62" stroke="currentColor" stroke-width="1" opacity=".25"/>
+      <text x="36" y="56" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity=".6">id · language · endpoint_bool</text>
+      <text x="36" y="80" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity=".6">midfiller · endfiller · has_filler</text>
+      <text x="36" y="99" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity=".6">synthetic · dataset · duration</text>
+      <text x="36" y="118" font-family="IBM Plex Mono, monospace" font-size="10.5" font-weight="600" fill="#7B2C57">offset · n_samples</text>
+
+      <path d="M200 126 L200 152" stroke="#7B2C57" stroke-width="1.6" marker-end="url(#ar2)" fill="none" color="#7B2C57"/>
+      <text x="208" y="145" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#7B2C57">seek + read</text>
+
+      <text x="24" y="177" font-family="IBM Plex Mono, monospace" font-size="11" letter-spacing="1" fill="currentColor" opacity=".55">wavs.i16 — 24.36 GB, memory-mapped</text>
+      <rect x="24" y="186" width="832" height="16" rx="2" fill="currentColor" opacity=".12"/>
+      <rect x="24"  y="186" width="96"  height="16" rx="2" fill="currentColor" opacity=".22"/>
+      <rect x="124" y="186" width="62"  height="16" rx="2" fill="currentColor" opacity=".22"/>
+      <rect x="190" y="186" width="110" height="16" rx="2" fill="#7B2C57" opacity=".85"/>
+      <rect x="304" y="186" width="78"  height="16" rx="2" fill="currentColor" opacity=".22"/>
+      <rect x="386" y="186" width="120" height="16" rx="2" fill="currentColor" opacity=".22"/>
+      <rect x="510" y="186" width="70"  height="16" rx="2" fill="currentColor" opacity=".22"/>
+      <rect x="584" y="186" width="104" height="16" rx="2" fill="currentColor" opacity=".22"/>
+      <rect x="692" y="186" width="86"  height="16" rx="2" fill="currentColor" opacity=".22"/>
+      <rect x="782" y="186" width="74"  height="16" rx="2" fill="currentColor" opacity=".22"/>
+      <text x="24" y="171" font-family="IBM Plex Mono, monospace" font-size="9.5" fill="currentColor" opacity="0"> </text>
+    </svg>
+    <figcaption>Clips are stored back-to-back at their natural length — no padding —
+    and located by byte offset. Variable-length storage costs roughly half what a fixed
+    8-second layout would: mean clip duration is 6.34 s, not 8.</figcaption>
+  </figure>
+
+  <dl class="kv">
+    <dt>clips cached</dt><dd>120,000</dd>
+    <dt>wavs.i16</dt><dd>24.36 GB, flat int16 PCM @ 16 kHz</dd>
+    <dt>index.parquet</dt><dd>5.7 MB</dd>
+    <dt>mean duration</dt><dd>6.34 s (median 7.16 s, max 8.00 s)</dd>
+    <dt>Indic share</dt><dd>22.0%</dd>
+    <dt>filler-annotated</dt><dd>70,465 of 120,000</dd>
+  </dl>
+
+  <div class="why">
+    <span class="lbl">Why cache waveforms and not spectrograms</span>
+    <p>The alternative is to precompute log-mel spectrograms once and store those —
+    smaller, and it removes work from the training loop. We deliberately did not,
+    because <strong>the highest-value augmentations operate on the waveform</strong>:
+    speed perturbation, telephony band-limiting, and reverb are all impossible to apply
+    correctly to a finished spectrogram. Computing the mel on the GPU inside the
+    training step costs well under a millisecond per batch, which is nothing next to
+    the encoder forward pass. We paid disk space to keep augmentation available.</p>
+  </div>
+
+  <div class="why">
+    <span class="lbl">Why int16 and not float32</span>
+    <p>Half the bytes, and no meaningful loss — 16-bit PCM is the native resolution of
+    essentially all the source audio anyway. The conversion back to float happens in
+    <code>dataset.py::__getitem__</code> as <code>pcm / 32768.0</code>.</p>
+  </div>
+
+  <div class="why">
+    <span class="lbl">Why group downloads by shard</span>
+    <p>The builder iterates <code>sub.groupby("shard")</code> and then walks row groups
+    within each shard, so every remote parquet file is opened exactly once and each row
+    group is decoded at most once. Fetching clips in dataset order instead would
+    re-open and re-seek the same remote files thousands of times.</p>
+  </div>
+</section>
+
+<section id="p6">
+  <div class="sec-head">
+    <div class="sec-num">06 — Data</div>
+    <h2>Group-aware splits, never random</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>If you shuffle all the clips and take 10% as your test set, the same speaker,
+    the same synthetic voice, and the same microphone appear in both the training and
+    test sets. The model then scores brilliantly on the test set by recognising the
+    voice, not by understanding turns. The reported number is fiction.</p>
+    <p>So we split along <em>group</em> boundaries — by source corpus, language, and
+    label — so the test set contains material the model has genuinely not seen the
+    likes of before.</p>
+  </div>
+
+  <p><code>turndet/data/splits.py</code> assigns splits in a fixed order:</p>
+  <ol>
+    <li><strong>test_hin_real</strong> — every Hindi non-synthetic row, reserved as a
+    final holdout to be touched exactly once.</li>
+    <li><strong>Optional whole-corpus holdout</strong> — <code>--holdout-sources</code>
+    can move entire source datasets into test, which is the strongest generalisation
+    test available.</li>
+    <li><strong>test</strong> (8%) and <strong>val</strong> (6%), drawn per
+    <code>(dataset, language, endpoint_bool)</code> group so every group is represented
+    at the same rate.</li>
+    <li><strong>train</strong> — the remainder.</li>
+  </ol>
+
+  <div class="tw">
+  <table>
+    <caption>Actual split sizes. Label rate and synthetic rate are near-identical
+    across splits, which confirms the stratification worked.</caption>
+    <thead><tr><th>Split</th><th class="num">Rows</th><th class="num">P(complete)</th><th class="num">Synthetic</th><th>Purpose</th></tr></thead>
+    <tbody>
+      <tr><td>train</td><td class="num">103,775</td><td class="num">0.4959</td><td class="num">60.3%</td><td>Gradient updates</td></tr>
+      <tr><td>val</td><td class="num">6,623</td><td class="num">0.4955</td><td class="num">60.3%</td><td>Model selection + threshold tuning</td></tr>
+      <tr><td>test</td><td class="num">9,602</td><td class="num">0.4959</td><td class="num">60.3%</td><td>Reported results</td></tr>
+      <tr><td>test_hin_real</td><td class="num"><span class="lose">0</span></td><td class="num">—</td><td class="num">—</td><td><span class="lose">Empty — no real Hindi exists</span></td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="flag">
+    <span class="lbl">Honest note</span>
+    <p>The <code>test_hin_real</code> split is empty, for the reason in Section 04.
+    The design is correct and the code works; the dataset simply does not contain the
+    material. The <code>--holdout-sources</code> whole-corpus option was also never
+    exercised in the runs that produced the results below, so the reported test set is
+    group-stratified but not source-disjoint. Both are real limits on how far the
+    numbers generalise.</p>
+  </div>
+</section>
+
+<section id="p7">
+  <div class="sec-head">
+    <div class="sec-num">07 — Signal</div>
+    <h2>Right-alignment: the silent-failure guard</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>Clips come in different lengths, but the model needs a fixed-size input. So
+    short clips get padded with silence. The question is <em>which end</em> you pad.</p>
+    <p>Everything that matters is at the <strong>end</strong> of the clip — the moment
+    the speaker stopped. So we keep the last 8 seconds and pad silence onto the
+    <em>front</em>. Pad the back instead and you have shoved the one informative moment
+    into a random position, and the model quietly gets much worse with no error message
+    anywhere.</p>
+  </div>
+
+  <figure>
+    <svg viewBox="0 0 880 178" role="img" aria-label="Right-alignment keeps the end of the clip fixed at the right edge and pads silence on the left; the incorrect left-alignment pads on the right and moves the endpoint cue to a variable position.">
+      <text x="24" y="26" font-family="IBM Plex Mono, monospace" font-size="10.5" letter-spacing="1.2" fill="#266453">CORRECT — right-aligned, pad on the LEFT</text>
+
+      <rect x="24" y="38" width="230" height="22" rx="2" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="3 3" opacity=".4"/>
+      <rect x="254" y="38" width="602" height="22" rx="2" fill="currentColor" opacity=".2"/>
+      <text x="88" y="53" font-family="IBM Plex Mono, monospace" font-size="10" fill="currentColor" opacity=".55">zero padding</text>
+      <line x1="856" y1="32" x2="856" y2="72" stroke="#266453" stroke-width="2"/>
+      <text x="770" y="82" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#266453" text-anchor="end">the endpoint — always here</text>
+
+      <rect x="24" y="76" width="420" height="22" rx="2" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="3 3" opacity=".4"/>
+      <rect x="444" y="76" width="412" height="22" rx="2" fill="currentColor" opacity=".2"/>
+      <line x1="856" y1="70" x2="856" y2="104" stroke="#266453" stroke-width="2"/>
+
+      <line x1="24" y1="118" x2="856" y2="118" stroke="currentColor" stroke-width="1" opacity=".18"/>
+
+      <text x="24" y="142" font-family="IBM Plex Mono, monospace" font-size="10.5" letter-spacing="1.2" fill="#A32720">WRONG — left-aligned, pad on the right</text>
+      <rect x="24" y="152" width="602" height="18" rx="2" fill="currentColor" opacity=".2"/>
+      <rect x="626" y="152" width="230" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="3 3" opacity=".4"/>
+      <line x1="626" y1="148" x2="626" y2="174" stroke="#A32720" stroke-width="2"/>
+      <text x="636" y="166" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#A32720">endpoint drifts with clip length</text>
+    </svg>
+    <figcaption>Two clips of different lengths, aligned two ways. Under right-alignment
+    the endpoint sits at the same tensor index every time, so the model can learn a
+    fixed positional relationship to it.</figcaption>
+  </figure>
+
+  <p>The rule is enforced in exactly one function so it cannot drift:</p>
+
+  <pre><code><span class="c"># turndet/audio.py</span>
+<span class="k">def</span> right_align(wav, n=MAX_SAMPLES):
+    <span class="s">"""Keep the last `n` samples; left-pad with zeros if shorter."""</span>
+    L = wav.shape[-1]
+    <span class="k">if</span> L &gt;= n:
+        <span class="k">return</span> wav[..., L - n:]
+    <span class="k">return</span> torch.nn.functional.pad(wav, (n - L, <span class="s">0</span>))   <span class="c"># pad LEFT</span></code></pre>
+
+  <p>It is applied at three points, defensively: at cache-build time
+  (<code>wav[-MAX_SAMPLES:]</code>), in <code>Dataset.__getitem__</code>, and again in
+  <code>TurnDetector.__call__</code> at inference. The same discipline governs the
+  spectrogram path — <code>LogMel.forward</code> pads short spectrograms on the left,
+  not the right — and the augmentation chain, where <code>WaveAugment.__call__</code>
+  ends with <code>w[-MAX_SAMPLES:]</code> after speed perturbation or reverb has
+  changed the length.</p>
+
+  <div class="why">
+    <span class="lbl">Why a whole section for a two-line function</span>
+    <p>Because this is a <em>silent</em> failure. Get it backwards and nothing crashes,
+    no shape mismatch appears, and no warning prints — accuracy just lands several
+    points lower for reasons that look like modelling problems. The smoke test asserts
+    the direction explicitly (<code>np.allclose(aligned, [0,0,0,1,2,3])</code>) for
+    exactly this reason. The augmentation module also refuses time-reversal and
+    left-edge cropping on the same grounds: both would move or destroy the cue the
+    label depends on.</p>
+  </div>
+</section>
+
+<section id="p8">
+  <div class="sec-head">
+    <div class="sec-num">08 — Signal</div>
+    <h2>The log-mel front end</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>Raw audio is 128,000 numbers per clip and mostly redundant. Before a model sees
+    it, we convert it into a picture: time on one axis, pitch-ish frequency bands on the
+    other, brightness = energy. This is a spectrogram, and it is roughly what your inner
+    ear does. It makes pitch contours and vowel shapes visible as patterns.</p>
+    <p>The specific flavour we use — “log-mel” — spaces the frequency bands the way
+    human hearing does (fine detail low down, coarse up high) and takes a logarithm of
+    the energy, because loudness perception is logarithmic too.</p>
+  </div>
+
+  <dl class="kv">
+    <dt>sample rate</dt><dd>16,000 Hz</dd>
+    <dt>window</dt><dd>n_fft 400 = 25 ms</dd>
+    <dt>hop</dt><dd>160 samples = 10 ms</dd>
+    <dt>mel bins</dt><dd>80, slaney scale &amp; slaney norm</dd>
+    <dt>input</dt><dd>128,000 samples (8.0 s)</dd>
+    <dt>output</dt><dd>(80, 800) — 80 bands × 800 frames</dd>
+  </dl>
+
+  <p>The implementation reproduces OpenAI Whisper's front end exactly: power
+  spectrogram → mel filterbank → <code>log10</code> with a floor at 1e-10 → a
+  per-example dynamic-range clamp at 8 decades below the peak → affine rescale to
+  roughly [−1, 1].</p>
+
+  <pre><code><span class="c"># turndet/audio.py :: LogMel.forward</span>
+log_spec = torch.clamp(spec, min=<span class="s">1e-10</span>).log10()
+peak = log_spec.amax(dim=(-2, -1), keepdim=<span class="k">True</span>)
+log_spec = torch.maximum(log_spec, peak - <span class="s">8.0</span>)      <span class="c"># 80 dB floor</span>
+<span class="k">return</span> (log_spec + <span class="s">4.0</span>) / <span class="s">4.0</span>                    <span class="c"># Whisper's rescale</span></code></pre>
+
+  <div class="why">
+    <span class="lbl">Why match Whisper's front end exactly</span>
+    <p>Because we are loading Whisper's pretrained encoder weights. Those weights were
+    fitted to a specific input distribution — this mel scale, this normalisation, this
+    dynamic range. Feed them a slightly different spectrogram and you have silently
+    put the pretrained features out of domain, throwing away most of the benefit of
+    using them at all. Reproducing the front end costs nothing and preserves everything.</p>
+  </div>
+
+  <div class="why">
+    <span class="lbl">Why the dynamic-range clamp is per-example</span>
+    <p><code>amax</code> is taken over both the frequency and time axes of each clip
+    independently, so a quiet recording and a loud one are normalised to the same
+    range. This is a form of per-utterance loudness normalisation and it removes
+    recording-gain as a confounding variable — important when the dataset mixes twelve
+    corpora with different mastering.</p>
+  </div>
+
+  <div class="why">
+    <span class="lbl">Why LogMel is an nn.Module, not a function</span>
+    <p>So it can be <code>.to(device)</code>'d and run on the GPU inside the training
+    step, and so that training, evaluation, the ONNX exporter's benchmark, and the
+    Gradio demo all import the same object. A separate “inference preprocessing”
+    implementation is one of the most common sources of train/serve skew, and this
+    design makes it structurally impossible.</p>
+  </div>
+</section>
+
+<section id="p9">
+  <div class="sec-head">
+    <div class="sec-num">09 — Models</div>
+    <h2>Model A — the Whisper-tiny encoder</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>Rather than teaching a model to hear from scratch, we borrow the “ears” of
+    Whisper — OpenAI's speech recognition system, trained on hundreds of thousands of
+    hours of multilingual audio. We take only its listening half (the encoder), throw
+    away the part that writes text, and bolt a tiny decision layer on top.</p>
+    <p>The encoder already knows what speech sounds like across many languages. We only
+    have to teach it one new, narrow thing: what “finished” sounds like.</p>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><span class="v">384</span><span class="l">d_model</span></div>
+    <div class="stat"><span class="v">4</span><span class="l">encoder layers</span></div>
+    <div class="stat"><span class="v">6</span><span class="l">attention heads</span></div>
+    <div class="stat"><span class="v">7.86M</span><span class="l">total params</span></div>
+    <div class="stat"><span class="v">31.5 MB</span><span class="l">fp32 ONNX</span></div>
+  </div>
+
+  <figure>
+    <svg viewBox="0 0 880 132" role="img" aria-label="The model pipeline: eight-second waveform to log-mel spectrogram, into the truncated Whisper-tiny encoder, then attention pooling to a single vector, then linear heads producing the endpoint probability and two auxiliary filler probabilities.">
+      <defs>
+        <marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="currentColor"/>
+        </marker>
+      </defs>
+      <g font-family="IBM Plex Mono, monospace" font-size="10.5">
+        <rect x="16"  y="36" width="112" height="42" rx="3" fill="none" stroke="currentColor" opacity=".5"/>
+        <text x="72" y="55" text-anchor="middle" fill="currentColor">waveform</text>
+        <text x="72" y="69" text-anchor="middle" fill="currentColor" opacity=".55">(128000,)</text>
+
+        <line x1="128" y1="57" x2="164" y2="57" stroke="currentColor" marker-end="url(#ar3)"/>
+        <text x="146" y="49" text-anchor="middle" font-size="9" fill="currentColor" opacity=".55">mel</text>
+
+        <rect x="166" y="36" width="112" height="42" rx="3" fill="none" stroke="currentColor" opacity=".5"/>
+        <text x="222" y="55" text-anchor="middle" fill="currentColor">log-mel</text>
+        <text x="222" y="69" text-anchor="middle" fill="currentColor" opacity=".55">(80, 800)</text>
+
+        <line x1="278" y1="57" x2="314" y2="57" stroke="currentColor" marker-end="url(#ar3)"/>
+        <text x="296" y="49" text-anchor="middle" font-size="9" fill="currentColor" opacity=".55">conv ↓2</text>
+
+        <rect x="316" y="24" width="150" height="66" rx="3" fill="#7B2C57" fill-opacity=".1" stroke="#7B2C57" stroke-width="1.3"/>
+        <text x="391" y="46" text-anchor="middle" fill="#7B2C57" font-weight="600">Whisper-tiny enc.</text>
+        <text x="391" y="61" text-anchor="middle" fill="#7B2C57" opacity=".8">4 layers · d=384</text>
+        <text x="391" y="76" text-anchor="middle" fill="#7B2C57" opacity=".8">→ (400, 384)</text>
+
+        <line x1="466" y1="57" x2="502" y2="57" stroke="currentColor" marker-end="url(#ar3)"/>
+
+        <rect x="504" y="36" width="128" height="42" rx="3" fill="none" stroke="currentColor" opacity=".5"/>
+        <text x="568" y="55" text-anchor="middle" fill="currentColor">attention pool</text>
+        <text x="568" y="69" text-anchor="middle" fill="currentColor" opacity=".55">→ (384,)</text>
+
+        <line x1="632" y1="57" x2="668" y2="57" stroke="currentColor" marker-end="url(#ar3)"/>
+
+        <rect x="670" y="16" width="190" height="26" rx="3" fill="#266453" fill-opacity=".12" stroke="#266453" stroke-width="1.2"/>
+        <text x="765" y="33" text-anchor="middle" fill="#266453" font-weight="600">P(complete)</text>
+
+        <rect x="670" y="48" width="190" height="22" rx="3" fill="none" stroke="currentColor" opacity=".38" stroke-dasharray="3 3"/>
+        <text x="765" y="63" text-anchor="middle" fill="currentColor" opacity=".6">P(midfiller) — aux</text>
+
+        <rect x="670" y="76" width="190" height="22" rx="3" fill="none" stroke="currentColor" opacity=".38" stroke-dasharray="3 3"/>
+        <text x="765" y="91" text-anchor="middle" fill="currentColor" opacity=".6">P(endfiller) — aux</text>
+
+        <text x="765" y="116" text-anchor="middle" font-size="9.5" fill="currentColor" opacity=".5">dashed heads are training-only; dropped on export</text>
+      </g>
+    </svg>
+    <figcaption>The full forward path. Only the solid head survives to production —
+    the two auxiliary heads exist to shape what the encoder learns, then are discarded.</figcaption>
+  </figure>
+
+  <h4>What was rejected, and why</h4>
+  <p>wav2vec2, WavLM, and wav2vec2-BERT are the obvious stronger audio encoders. All
+  three were rejected: they are far too large for a “tiny, CPU-resident” brief, and
+  Pipecat's own published experiments found the Whisper encoder matched them at a
+  fraction of the parameter count on this exact task. Reusing that finding rather than
+  re-deriving it saved several days of compute.</p>
+
+  <div class="why">
+    <span class="lbl">Why the encoder only</span>
+    <p>Whisper's decoder exists to generate text tokens. We do not want text — we want
+    a fixed-size acoustic summary. Dropping the decoder removes more than half the
+    parameters and all of the autoregressive latency, while keeping the part that
+    actually does the listening.</p>
+  </div>
+</section>
+
+<section id="p10">
+  <div class="sec-head">
+    <div class="sec-num">10 — Models</div>
+    <h2>The one trick that buys the latency</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>Whisper was built to process exactly 30 seconds of audio at a time. We only have
+    8 seconds. The naive fix is to pad your clip with 22 seconds of silence — which
+    means the model spends nearly four times as much effort as it needs to, all of it
+    on silence.</p>
+    <p>Instead we shorten the model's internal “ruler” — the table that tells it where
+    in time each chunk sits — from 30 seconds' worth of entries to 8 seconds' worth.
+    The weights are unchanged; the model behaves identically on the part we care about;
+    it just no longer has room to think about silence that is not there.</p>
+  </div>
+
+  <figure>
+    <svg viewBox="0 0 880 168" role="img" aria-label="Whisper's positional embedding table has 1500 rows covering 30 seconds. Truncating it to the first 400 rows covers exactly the 8 seconds we use, removing 73 percent of the sequence length the attention layers must process.">
+      <text x="24" y="26" font-family="IBM Plex Mono, monospace" font-size="10.5" letter-spacing="1.2" fill="currentColor" opacity=".55">STOCK WHISPER — 1500 positions = 30 s</text>
+      <rect x="24" y="36" width="222" height="26" rx="2" fill="#7B2C57" opacity=".8"/>
+      <rect x="246" y="36" width="610" height="26" rx="2" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="4 3" opacity=".42"/>
+      <text x="135" y="54" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#FFFFFF" text-anchor="middle">our 8 s of audio</text>
+      <text x="551" y="54" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity=".6" text-anchor="middle">22 s of padded silence — computed anyway</text>
+
+      <text x="24" y="104" font-family="IBM Plex Mono, monospace" font-size="10.5" letter-spacing="1.2" fill="currentColor" opacity=".55">TRUNCATED — 400 positions = 8 s</text>
+      <rect x="24" y="114" width="222" height="26" rx="2" fill="#7B2C57" opacity=".8"/>
+      <text x="135" y="132" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#FFFFFF" text-anchor="middle">our 8 s of audio</text>
+      <text x="262" y="132" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#266453">nothing else to attend over — 3.75× less sequence</text>
+
+      <text x="24" y="160" font-family="IBM Plex Mono, monospace" font-size="9.5" fill="currentColor" opacity=".5">self-attention is quadratic in sequence length, so the saving is larger than 3.75× in the attention blocks alone</text>
+    </svg>
+    <figcaption>Whisper's positional embeddings are fixed sinusoids, not learned
+    parameters — so row <em>k</em> means the same thing whether the table has 400 rows
+    or 1500. Truncation is lossless for the region we use.</figcaption>
+  </figure>
+
+  <pre><code><span class="c"># turndet/modeling/whisper_head.py :: _build_encoder</span>
+old = enc.embed_positions
+new = nn.Embedding(n_positions, old.embedding_dim)      <span class="c"># n_positions = 400</span>
+new.weight.data.copy_(old.weight.data[:n_positions])
+new.weight.requires_grad_(<span class="k">False</span>)          <span class="c"># Whisper's are fixed sinusoids</span>
+enc.embed_positions = new
+enc.config.max_source_positions = n_positions</code></pre>
+
+  <p>The arithmetic behind the number 400: 8 s × 16 kHz = 128,000 samples; at a 160-sample
+  hop that is 800 mel frames; Whisper's encoder stem applies a stride-2 convolution,
+  halving that to 400 encoder positions. The constant is derived in
+  <code>config.py</code> rather than hard-coded, so changing <code>MAX_SECONDS</code>
+  propagates correctly:</p>
+
+  <pre><code>N_FRAMES          = MAX_SAMPLES // HOP_LENGTH   <span class="c"># 800</span>
+ENCODER_POSITIONS = N_FRAMES // 2               <span class="c"># 400, after conv stride-2</span></code></pre>
+
+  <div class="why">
+    <span class="lbl">Why this is safe and the obvious alternative is not</span>
+    <p>It is safe specifically <em>because</em> the embeddings are sinusoidal and
+    frozen. Had they been learned parameters, rows 0–399 would have been optimised in
+    the context of a 1500-long sequence and truncation would change their meaning. The
+    alternative — interpolating the 1500-row table down to 400 — would compress the
+    time axis and break the correspondence between an embedding row and a real 20 ms
+    window, which is exactly the information the model needs.</p>
+    <p>The <code>requires_grad_(False)</code> is not incidental: it prevents fine-tuning
+    from drifting the truncated table away from the sinusoidal basis the rest of the
+    pretrained encoder assumes.</p>
+  </div>
+</section>
+
+<section id="p11">
+  <div class="sec-head">
+    <div class="sec-num">11 — Models</div>
+    <h2>Attention pooling instead of averaging</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>The encoder produces 400 separate descriptions — one for each 20 ms slice of the
+    clip. We need to squash those into one summary before making a decision. The easy
+    way is to average them, but that treats the crucial final half-second as 1/16th of
+    the answer and drowns it in seven seconds of irrelevant middle.</p>
+    <p>Instead the model learns <em>where to look</em>. It scores every slice for
+    relevance, converts those scores into weights that sum to 1, and takes a weighted
+    average. In practice it learns to concentrate almost entirely on the end.</p>
+  </div>
+
+  <pre><code><span class="c"># turndet/modeling/heads.py :: AttentionPool</span>
+self.score = nn.Sequential(
+    nn.Linear(d_model, d_model // <span class="s">2</span>), nn.Tanh(),
+    nn.Linear(d_model // <span class="s">2</span>, <span class="s">1</span>))
+
+a = torch.softmax(self.score(x).squeeze(-<span class="s">1</span>), dim=-<span class="s">1</span>)   <span class="c"># (B, T), sums to 1</span>
+pooled = torch.einsum(<span class="s">"bt,btd-&gt;bd"</span>, a, x)                <span class="c"># (B, D)</span></code></pre>
+
+  <p>This is single-head additive (Bahdanau-style) attention with no query — a learned
+  static query vector folded into the scoring MLP. It costs 384×192 + 192 ≈ 74k
+  parameters, under 1% of the model.</p>
+
+  <div class="why">
+    <span class="lbl">Why not just take the last frame</span>
+    <p>Because the endpoint cue is not a single instant. Vowel elongation spans several
+    hundred milliseconds; a pitch contour needs context to be a contour at all; breath
+    arrives after the speech stops. Taking the final frame alone discards the shape.
+    Attention pooling lets the model choose a window rather than being handed one.</p>
+  </div>
+
+  <div class="why">
+    <span class="lbl">Why this also buys interpretability</span>
+    <p>The weights <code>a</code> are a probability distribution over time that can be
+    plotted directly against the waveform, so you can see what the model attended to on
+    any given clip. <code>forward(return_attn=True)</code> exposes them, the Gradio demo
+    surfaces them, and the smoke test asserts they sum to 1. Getting explainability for
+    free out of a component you wanted anyway is a better trade than bolting on a
+    post-hoc attribution method.</p>
+  </div>
+</section>
+
+<section id="p12">
+  <div class="sec-head">
+    <div class="sec-num">12 — Models</div>
+    <h2>Multi-task filler heads — the targeted fix</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>Here is the specific Hinglish failure we are attacking. Several Hindi hesitation
+    words — <em>matlab</em>, <em>yaani</em> — happen to end on a <em>falling</em> pitch.
+    A model that has learned the shortcut “falling pitch means done” will confidently
+    interrupt someone who was clearly still thinking.</p>
+    <p>The fix: while training, also make the model answer a second question —
+    “was there a filler word at the end of this clip?” To answer that, it has no choice
+    but to build an internal representation of what filler words <em>sound like</em>,
+    which is precisely the representation that stops the falling-pitch shortcut from
+    forming. Once training is done, we throw the extra question away. It costs nothing
+    at runtime.</p>
+  </div>
+
+  <p>Technically this is <strong>auxiliary-task multi-task learning</strong>: two extra
+  linear heads (<code>midfiller</code>, <code>endfiller</code>) read the same pooled
+  vector, and their losses are added to the primary loss with weight
+  <code>aux_weight = 0.3</code>.</p>
+
+  <pre><code><span class="c"># train.py — the multi-task branch</span>
+loss = bce(out[<span class="s">"endpoint"</span>].float(), y)
+<span class="k">if</span> cfg.multitask:
+    fm = b[<span class="s">"filler_mask"</span>].to(device)
+    loss = loss + cfg.aux_weight * (
+        masked_bce(out[<span class="s">"midfiller"</span>].float(), b[<span class="s">"midfiller"</span>].to(device), fm)
+      + masked_bce(out[<span class="s">"endfiller"</span>].float(), b[<span class="s">"endfiller"</span>].to(device), fm))</code></pre>
+
+  <p>The heads share everything below the pooled vector, which is the entire point —
+  the gradient from “is this a filler?” flows back through the attention pooling and
+  the whole encoder, reshaping the features that the primary head also reads.</p>
+
+  <h4>The masking detail</h4>
+  <p>Recall from Section 04 that 41% of cached rows have no filler annotation at all.
+  Scoring them would teach the head “not a filler” from a label nobody ever assigned.
+  <code>masked_bce</code> handles it:</p>
+
+  <pre><code><span class="k">def</span> masked_bce(logits, target, mask):
+    d = mask.sum()
+    per = bce_raw(logits, target) * mask
+    <span class="k">return</span> per.sum() / d <span class="k">if</span> d &gt; <span class="s">0</span> <span class="k">else</span> per.sum() * <span class="s">0.0</span></code></pre>
+
+  <p>Two details worth noting. The denominator is <code>mask.sum()</code>, not the batch
+  size — otherwise the effective auxiliary weight would fluctuate with how many
+  annotated rows happened to land in each batch. And the all-unlabelled case returns
+  <code>per.sum() * 0.0</code> rather than a fresh zero tensor, which keeps the value
+  attached to the autograd graph so <code>backward()</code> does not error.</p>
+
+  <div class="why">
+    <span class="lbl">Why 0.3 and not 1.0</span>
+    <p>The auxiliary task is a means, not an end. At weight 1.0 the model would spend
+    as much capacity on filler detection as on the actual product decision. At 0.3 the
+    auxiliary gradient is strong enough to shape the representation but never
+    competitive with the primary objective. The value was not swept — it is a
+    conventional choice, and honestly labelled as such.</p>
+  </div>
+
+  <div class="why">
+    <span class="lbl">Why this is free at inference</span>
+    <p><code>export_onnx.py::ExportWrapper</code> exports only
+    <code>sigmoid(model(mel)["endpoint"])</code>. The auxiliary heads are two 384→1
+    linear layers that never appear in the exported graph. The training-time cost is
+    768 extra parameters and the runtime cost is zero — a genuinely cheap intervention.</p>
+  </div>
+</section>
+
+<section id="p13">
+  <div class="sec-head">
+    <div class="sec-num">13 — Models</div>
+    <h2>Model B — a genuinely from-scratch tiny network</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>The second model is a control. It uses no borrowed knowledge at all — it starts
+    from random numbers and learns only from our data. It is roughly forty times smaller than
+    Model A.</p>
+    <p>We are not expecting it to win. We want to know the <em>shape of the trade-off</em>:
+    if a model 1/20th the size lands within a few points, that is a genuinely useful
+    result for anyone who has to run this on very constrained hardware.</p>
+  </div>
+
+  <pre><code><span class="c"># turndet/modeling/tiny_convgru.py — shapes at width w = 128</span>
+mel     (B,  80, 800)
+stem    (B, 128, 400)    <span class="c"># Conv1d k5 s2 + BatchNorm + GELU</span>
+block1  (B, 128, 200)    <span class="c"># depthwise-separable, stride 2</span>
+block2  (B, 128, 100)    <span class="c"># depthwise-separable, stride 2</span>
+block3  (B, 128, 100)    <span class="c"># depthwise-separable, stride 1</span>
+gru     (B, 100, 128)    <span class="c"># bidirectional, hidden 64 each direction</span>
+pool    (B, 128)         <span class="c"># same AttentionPool as Model A</span>
+head    (B,)             <span class="c"># same MultiTaskHead as Model A</span></code></pre>
+
+  <div class="why">
+    <span class="lbl">Why depthwise-separable convolutions</span>
+    <p>A standard <code>Conv1d(128, 128, k=5)</code> costs 128×128×5 = 81,920
+    parameters. Splitting it into a depthwise convolution (128×5 = 640, each channel
+    filtered independently) followed by a pointwise 1×1 mixer (128×128 = 16,384) costs
+    17,024 — a 4.8× reduction for approximately the same expressive job. This is the
+    MobileNet trick, and it is why the model fits in ~0.5M parameters.</p>
+  </div>
+
+  <div class="why">
+    <span class="lbl">Why a bidirectional GRU after the convolutions</span>
+    <p>The convolutions have a limited receptive field and see local texture. The
+    end-of-turn judgement depends on a <em>contour</em> — how pitch and energy evolved
+    across the whole utterance. A recurrent layer over the 100 downsampled timesteps
+    supplies that long-range integration cheaply. Bidirectional is legitimate here
+    because the clip is a complete 8-second window, not a live stream — we are not
+    obliged to be causal.</p>
+  </div>
+
+  <div class="why">
+    <span class="lbl">Why it shares the pooling and head code with Model A</span>
+    <p>So the comparison isolates the encoder. Both models use the identical
+    <code>AttentionPool</code> and <code>MultiTaskHead</code>, take the identical
+    log-mel input, and train through the identical loop. Any difference in the results
+    is attributable to the encoder and its initialisation, which is the thing the
+    experiment is about.</p>
+  </div>
+
+  <div class="flag">
+    <span class="lbl">A documentation discrepancy worth correcting</span>
+    <p>The README and the module docstring both describe Model B as
+    “~0.5 M params” / “~0.4 M params”, and the README's size table says “~0.5 M”.
+    The actual count at the configured <code>width: 128</code> is
+    <strong>187,652</strong> — so Model B is 41.9× smaller than Model A, not the ~16×
+    those figures imply. The stated numbers appear to predate the final width setting.
+    Every parameter count on this page is computed from the checkpoint.</p>
+  </div>
+
+  <p>One config difference is worth flagging: E6 sets both <code>lr</code> and
+  <code>encoder_lr</code> to 3e-4. The discriminative learning rate (Section 15) exists
+  to protect <em>pretrained</em> weights; with a randomly-initialised encoder there is
+  nothing to protect, so both groups train at the head rate. E6 also runs 12 epochs
+  rather than 8, because from-scratch training needs longer to converge.</p>
+</section>
+
+<section id="p14">
+  <div class="sec-head">
+    <div class="sec-num">14 — Training</div>
+    <h2>The loss function</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>The loss is the number the model is trying to make small — its definition of
+    “wrong.” Ours is the standard one for yes/no questions: it punishes confident wrong
+    answers much more harshly than hesitant ones, which is what you want from something
+    that has to know when it does not know.</p>
+  </div>
+
+  <p>Primary loss: <code>BCEWithLogitsLoss</code> — binary cross-entropy computed on raw
+  logits rather than post-sigmoid probabilities. The fused form is numerically stable
+  via the log-sum-exp trick, whereas <code>sigmoid</code> followed by <code>log</code>
+  overflows for large-magnitude logits. Total objective:</p>
+
+  <pre><code>L = BCE(endpoint_logit, y)
+  + 0.3 · [ maskedBCE(midfiller_logit, m, mask)
+          + maskedBCE(endfiller_logit, e, mask) ]</code></pre>
+
+  <div class="why">
+    <span class="lbl">Why not a class-weighted or focal loss</span>
+    <p>Class weighting addresses imbalance, and this dataset is 49.6/50.4 — there is
+    nothing to correct. Focal loss addresses easy-example swamping, which is a
+    detection-style problem, not a balanced binary one. Adding either would be
+    machinery without a motivating symptom. Where imbalance <em>is</em> introduced —
+    by the Indic oversampler in Section 16 — it is corrected in the sampler, at the
+    place that caused it, rather than compensated for in the loss.</p>
+  </div>
+
+  <div class="why">
+    <span class="lbl">Why the cost asymmetry is not in the loss</span>
+    <p>This is a deliberate separation. The loss trains a well-calibrated probability
+    estimate; the <em>threshold</em> converts that probability into a decision under
+    the asymmetric cost. Baking the asymmetry into the loss would distort the
+    probabilities themselves, making the model harder to recalibrate when the cost
+    ratio changes — and it does change, per deployment. Keeping the two separate means
+    a new operating point is one number, tuned in seconds, with no retraining.</p>
+  </div>
+</section>
+
+<section id="p15">
+  <div class="sec-head">
+    <div class="sec-num">15 — Training</div>
+    <h2>Optimiser, schedule, and precision</h2>
+  </div>
+
+  <dl class="kv">
+    <dt>optimiser</dt><dd>AdamW, weight_decay 0.01</dd>
+    <dt>encoder LR</dt><dd>2e-5</dd>
+    <dt>head LR</dt><dd>1e-4</dd>
+    <dt>schedule</dt><dd>5% linear warm-up → cosine decay to 0</dd>
+    <dt>grad clip</dt><dd>global norm 1.0</dd>
+    <dt>precision</dt><dd>bfloat16 autocast</dd>
+    <dt>batch size</dt><dd>32</dd>
+    <dt>epochs</dt><dd>4–12, per experiment</dd>
+    <dt>seed</dt><dd>1337, fixed across python / numpy / torch / cuda</dd>
+  </dl>
+
+  <h3>Discriminative learning rates</h3>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>The borrowed encoder already knows a great deal; the new classification layer
+    knows nothing. Training them at the same speed would let the untrained layer's wild
+    early gradients wreck the pretrained knowledge before it ever becomes useful. So we
+    move the encoder gently (2e-5) and the new head briskly (1e-4).</p>
+  </div>
+
+  <pre><code>opt = torch.optim.AdamW(
+    [{<span class="s">"params"</span>: enc_p,  <span class="s">"lr"</span>: cfg.encoder_lr},    <span class="c"># 2e-5</span>
+     {<span class="s">"params"</span>: head_p, <span class="s">"lr"</span>: cfg.lr}],           <span class="c"># 1e-4</span>
+    weight_decay=cfg.weight_decay)</code></pre>
+
+  <p>The 5× ratio is the standard catastrophic-forgetting mitigation for transfer
+  learning. Both <code>WhisperTurnModel</code> and <code>TinyConvGRU</code> expose
+  <code>encoder_parameters()</code> and <code>head_parameters()</code> so the training
+  loop can build the two groups without knowing which architecture it has.</p>
+
+  <h3>Warm-up plus cosine decay</h3>
+  <pre><code><span class="k">def</span> lr_lambda(s):
+    <span class="k">if</span> s &lt; warm:                         <span class="c"># first 5% of steps</span>
+        <span class="k">return</span> s / warm                  <span class="c"># linear ramp from 0</span>
+    t = (s - warm) / max(<span class="s">1</span>, steps - warm)
+    <span class="k">return</span> <span class="s">0.5</span> * (<span class="s">1</span> + math.cos(math.pi * t))   <span class="c"># cosine to 0</span></code></pre>
+
+  <div class="why">
+    <span class="lbl">Why warm up at all</span>
+    <p>Adam's per-parameter step sizes are estimated from running moment averages. At
+    step zero those estimates are based on almost no data and can be wildly wrong,
+    producing enormous first steps — exactly when the model is most fragile. Ramping the
+    learning rate from zero gives the moment estimates time to stabilise. Cosine decay
+    at the other end anneals into a flatter minimum instead of bouncing around one.</p>
+  </div>
+
+  <div class="why">
+    <span class="lbl">Why bfloat16 and not float16</span>
+    <p>bf16 has the same 8-bit exponent as fp32, so it has fp32's dynamic range with
+    less mantissa precision. That means no gradient-scaling machinery and no overflow
+    to <code>inf</code> — the classic fp16 training failure. The code still constructs a
+    <code>GradScaler</code>, but enables it only when <code>amp_dtype is torch.float16</code>,
+    so it is an inert pass-through under bf16. The target hardware (RTX 4060, Ada
+    Lovelace) has full bf16 tensor-core support, so there is no speed penalty.</p>
+  </div>
+
+  <div class="why">
+    <span class="lbl">Why gradient clipping</span>
+    <p>A single anomalous batch — a clipping artefact, an unlucky augmentation — can
+    produce a gradient large enough to knock a fine-tuned encoder off its solution in
+    one step. Clipping the global norm to 1.0 bounds the damage any single batch can do.
+    Note it happens <em>after</em> <code>scaler.unscale_(opt)</code>, so the clip
+    threshold applies to true gradients rather than scaled ones.</p>
+  </div>
+
+  <h3>Model selection</h3>
+  <p>After each epoch the model is evaluated on <code>val</code> and the checkpoint is
+  saved only if <strong>PR-AUC</strong> improved. PR-AUC is threshold-independent, so
+  selection does not entangle with the separate threshold-tuning step, and it is more
+  informative than ROC-AUC when the positive class carries the cost.</p>
+
+  <div class="flag">
+    <span class="lbl">A judgement call worth surfacing</span>
+    <p>Selecting on PR-AUC is not selecting on the headline metric. For the winning run
+    E5, epoch 6 had the best PR-AUC (0.97821) and was saved; epoch 7 had marginally
+    worse PR-AUC (0.97807) but a better FNR (0.0518 vs 0.0542) and a better FPR@FNR5
+    (0.0694 vs 0.0721). Selecting directly on FPR@FNR5 would have chosen epoch 7. The
+    difference is within noise for a 6,623-row validation set, but the criterion and
+    the headline should arguably agree, and here they do not.</p>
+  </div>
+</section>
+
+<section id="p16">
+  <div class="sec-head">
+    <div class="sec-num">16 — Training</div>
+    <h2>Indic-weighted sampling</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>Only 22% of our training clips are in Indian languages, but Indian languages are
+    the whole point of the project. So during training we show those clips more often —
+    roughly four times more often than their share would suggest — so the model spends
+    proportionally more of its learning budget on the domain we actually care about.</p>
+  </div>
+
+  <pre><code><span class="c"># turndet/data/dataset.py :: indic_sampler</span>
+w = np.ones(len(df))
+w[df.language.isin(INDIC_LANGS).to_numpy()] *= factor    <span class="c"># factor = 4.0</span>
+pos = df.endpoint_bool.to_numpy().astype(bool)
+w[pos]  *= <span class="s">0.5</span> / pos.mean()                             <span class="c"># rebalance to 50/50</span>
+w[~pos] *= <span class="s">0.5</span> / (~pos).mean()
+<span class="k">return</span> WeightedRandomSampler(w, num_samples=len(df), replacement=<span class="k">True</span>)</code></pre>
+
+  <p><code>INDIC_LANGS</code> covers ten ISO-639-3 codes: hin, mar, ben, tam, tel, guj,
+  kan, mal, pan, urd. The class-rebalancing term is applied <em>after</em> the language
+  weighting, so up-weighting Indic languages cannot accidentally skew the label
+  distribution — a real risk, since the Indic subset's label rate need not match the
+  corpus average.</p>
+
+  <div class="why">
+    <span class="lbl">Why weighted sampling rather than duplicating rows</span>
+    <p>Physically duplicating rows would inflate the cache and fix the oversampling
+    ratio at build time. A sampler keeps the ratio as a config knob
+    (<code>indic_oversample</code>), so E2 and E3 differ by exactly one line of YAML —
+    which is what makes the ablation clean.</p>
+  </div>
+
+  <div class="flag">
+    <span class="lbl">The cost this introduces — and it showed up in the results</span>
+    <p><code>replacement=True</code> means the same clip can appear several times per
+    epoch. With a 4× weight and only 22% Indic data, popular Indic clips are seen
+    repeatedly, and repeated exposure to a finite set is a direct route to
+    memorisation. E3 — which adds <em>only</em> this change to E2 — overfit hard:
+    training loss collapsed from 0.276 to 0.032 across six epochs while validation
+    PR-AUC <em>fell</em> from 0.9687 (epoch 0) to 0.9513. The best checkpoint was
+    epoch 0.</p>
+    <p>This is exactly why the ladder is built one rung at a time. The oversampler in
+    isolation is a regression. It only becomes a win once augmentation (E4) supplies
+    the variation that stops the repeats from being identical. See Section 22.</p>
+  </div>
+</section>
+
+<section id="p17">
+  <div class="sec-head">
+    <div class="sec-num">17 — Training</div>
+    <h2>Augmentation, chosen for this domain</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>Augmentation means deliberately degrading the training audio in realistic ways —
+    speeding it up, adding room echo, running it through a simulated phone line — so the
+    model learns what matters (the turn cue) rather than what does not (this particular
+    microphone). It also multiplies the effective size of the dataset, which is how E4
+    fixed E3's memorisation problem.</p>
+  </div>
+
+  <div class="tw">
+  <table>
+    <caption>Waveform augmentations, applied independently per clip in the dataloader
+    worker. SpecAugment is applied later, on the GPU, after the mel.</caption>
+    <thead><tr><th>Transform</th><th class="num">p</th><th>Parameters</th><th>What real-world variation it models</th></tr></thead>
+    <tbody>
+      <tr><td>Speed perturbation</td><td class="num">0.50</td><td>×0.9, 0.95, 1.05, 1.1</td><td>Speaking rate; also shifts pitch and formants together</td></tr>
+      <tr><td>Telephony band</td><td class="num">0.30</td><td>16k→8k→16k, μ-law 50%</td><td>Phone lines — where Indian voice agents actually live</td></tr>
+      <tr><td>Room reverb</td><td class="num">0.25</td><td>RT60 0.1–0.5 s</td><td>Speakerphone, car cabin, hard-walled room</td></tr>
+      <tr><td>Additive noise</td><td class="num">0.40</td><td>SNR 10–35 dB</td><td>Background noise floor</td></tr>
+      <tr><td>Gain</td><td class="num">0.50</td><td>×0.5–1.5</td><td>Distance to microphone, input level</td></tr>
+      <tr><td>SpecAugment</td><td class="num">1.00</td><td>2 masks ≤40 frames; 2 masks ≤8 bins</td><td>Forces reliance on distributed rather than point evidence</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="why">
+    <span class="lbl">Why the telephony round-trip specifically</span>
+    <p>This is the most domain-specific choice in the project. Indian voice agents
+    overwhelmingly run over 8 kHz phone lines, but the training data is studio-band
+    16 kHz. Training only on wideband audio leaves a domain gap that appears exactly at
+    deployment. The transform resamples 16k→8k→16k, which permanently destroys
+    everything above 4 kHz, and half the time additionally applies μ-law encode/decode
+    to reproduce the codec's characteristic quantisation. Neither is reversible — the
+    model has to learn to work without that information.</p>
+  </div>
+
+  <h4>Three transforms deliberately excluded</h4>
+  <p><code>augment.py</code> documents what it refuses and why: <strong>time
+  reversal</strong> (moves the endpoint cue to the start), <strong>pitch shift
+  independent of speed</strong> (directly corrupts the pitch contour, which <em>is</em>
+  the label evidence), and <strong>random cropping from the left edge</strong> (can
+  remove the endpoint entirely). Each would produce audio whose true label no longer
+  matches the stored one — label noise disguised as augmentation.</p>
+
+  <h3>Two engineering details that mattered</h3>
+
+  <h4>The reverb had to be an FFT convolution</h4>
+  <p>A 0.5 s RT60 gives an 8,000-tap impulse response, convolved against a
+  128,000-sample clip. Direct <code>conv1d</code> is ≈10⁹ multiply-accumulates on a
+  single dataloader thread — around six seconds per clip, which starves the GPU
+  completely. The fix is convolution via FFT, with one further subtlety:</p>
+
+  <pre><code><span class="c"># padded to a power of two, not to the natural full length</span>
+m = <span class="s">1</span> &lt;&lt; (w.shape[-<span class="s">1</span>] + n - <span class="s">2</span>).bit_length()
+out = torch.fft.irfft(torch.fft.rfft(w, m) * torch.fft.rfft(rir, m), m)
+<span class="k">return</span> out[: w.shape[-<span class="s">1</span>]]</code></pre>
+
+  <p>The natural length 128000 + n − 1 lands on sizes with large prime factors, where
+  the mixed-radix FFT is roughly 7× slower than on a clean 2<sup>18</sup>. Same linear
+  convolution either way; a much better constant factor.</p>
+
+  <h4>Per-worker RNG reseeding</h4>
+  <p>DataLoader workers are forked or spawned from an identical copy of the dataset
+  object — including its <code>np.random.default_rng(seed)</code>. Without intervention,
+  all four workers draw the <em>same</em> sequence of speed factors, SNRs, and gains,
+  and augmentation diversity silently collapses to 1/N of what you think you have.</p>
+
+  <pre><code><span class="k">if not</span> self._aug_seeded:
+    info = get_worker_info()
+    self.aug.rng = np.random.default_rng(
+        self._aug_seed + (info.id + <span class="s">1</span> <span class="k">if</span> info <span class="k">is not</span> <span class="k">None</span> <span class="k">else</span> <span class="s">0</span>))
+    self._aug_seeded = <span class="k">True</span></code></pre>
+
+  <p>The seeding is lazy because the worker ID only exists once execution is actually
+  inside the worker process. The same lazy pattern applies to the memmap handle, and
+  <code>__getstate__</code> drops both before pickling so that spawn-based platforms
+  (Windows, macOS) rebuild them per worker rather than inheriting a dead handle.</p>
+
+  <div class="why">
+    <span class="lbl">Why SpecAugment runs on the GPU and the rest on the CPU</span>
+    <p>SpecAugment operates on the spectrogram, which is computed on the GPU inside the
+    training step — so it is applied there, as a batched tensor op, essentially free.
+    The waveform augmentations must happen before the mel, which means in the
+    dataloader worker, on CPU, in parallel with the GPU's forward pass.</p>
+  </div>
+</section>
+
+<section id="p18">
+  <div class="sec-head">
+    <div class="sec-num">18 — Measurement</div>
+    <h2>What we measure, and why not accuracy</h2>
+  </div>
+
+  <p>Every evaluation reports a full slice table, not a single number. The slices are
+  chosen so that each one can independently invalidate the headline:</p>
+
+  <div class="tw">
+  <table>
+    <thead><tr><th>Slice</th><th>Question it answers</th></tr></thead>
+    <tbody>
+      <tr><td><code>ALL</code></td><td>The headline.</td></tr>
+      <tr><td><code>real audio only</code></td><td>Did we learn speech, or TTS artefacts? 82% of the corpus is synthetic.</td></tr>
+      <tr><td><code>synthetic only</code></td><td>The contrast partner for the above.</td></tr>
+      <tr><td><code>endfiller=True</code></td><td><strong>The target slice.</strong> Where the falling-pitch shortcut fails.</td></tr>
+      <tr><td><code>endfiller=False</code></td><td>Guards against gaming the above by simply never saying "complete".</td></tr>
+      <tr><td><code>filler unannotated</code></td><td>Kept separate — never folded into <code>=False</code>.</td></tr>
+      <tr><td><code>lang=…</code></td><td>Top 12 languages, each reported separately.</td></tr>
+      <tr><td><code>hin &amp; endfiller</code></td><td>The precise intersection the project exists for.</td></tr>
+      <tr><td><code>hin &amp; real</code></td><td>Designed as the honest Hindi number. Empty — see Section 04.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <p>Slices with fewer than 10 rows are dropped rather than reported, which prevents
+  three-sample slices from appearing as 100% accuracy. Per slice, the code computes
+  accuracy, FPR, FNR, ROC-AUC, PR-AUC, and FPR@FNR5.</p>
+
+  <div class="why">
+    <span class="lbl">Why report both PR-AUC and FPR@FNR5</span>
+    <p>They answer different questions. PR-AUC summarises ranking quality across every
+    possible threshold — it is what you use to compare models and to select checkpoints,
+    because it cannot be gamed by a lucky threshold. FPR@FNR5 is the deployment number:
+    it says what you actually get at the one operating point you will ship. A model can
+    have a better PR-AUC and a worse FPR@FNR5, and E2 versus E4 is exactly that case
+    (Section 22).</p>
+  </div>
+</section>
+
+<section id="p19">
+  <div class="sec-head">
+    <div class="sec-num">19 — Measurement</div>
+    <h2>The threshold policy</h2>
+
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>The model outputs a number between 0 and 1. Turning that into a yes/no needs a
+    cut-off. Where you put the cut-off is a real decision — move it up and the agent
+    interrupts less but responds more slowly; move it down and the reverse.</p>
+    <p>The important rule: we choose that cut-off using the <em>validation</em> data, and
+    then apply it unchanged to the test data. Choosing it on the test data would mean
+    reporting the best number we could find rather than the number we would actually
+    get — a subtle and very common form of cheating.</p>
+  </div>
+
+  <pre><code><span class="c"># evaluate.py</span>
+val = predict(model, cfg, <span class="s">"val"</span>, device)
+thr = best_threshold(val.y.values, val.p.values, <span class="s">0.05</span>)   <span class="c"># FNR &lt;= 5%</span>
+df  = predict(model, cfg, a.split, device)                <span class="c"># then applied here, unchanged</span></code></pre>
+
+  <p>The tuned threshold is not 0.5. For E5 it is <strong>0.433</strong>; for E2,
+  0.421; for E6, 0.283. Every one is below 0.5, meaning the FNR ≤ 5% constraint pushes
+  the model toward saying “complete” more readily than a naive cut would. The value is
+  printed at run time, written into the markdown report, and stored in the JSON
+  alongside the metrics, and the report text states explicitly that it was not tuned on
+  the split being reported.</p>
+
+  <div class="why">
+    <span class="lbl">Why the operating-point plot is generated too</span>
+    <p><code>evaluate.py::plots</code> sweeps 97 thresholds from 0.02 to 0.98 and plots
+    FPR and FNR against each other, labelled in product terms — “interrupts the user”
+    and “agent responds late.” One tuned number tells you what you get; the curve tells
+    you what you could get if the cost ratio were different, which is the question a
+    deployment engineer actually asks.</p>
+  </div>
+</section>
+
+<section id="p20">
+  <div class="sec-head">
+    <div class="sec-num">20 — Measurement</div>
+    <h2>E0 — the floor you must beat</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>Before believing that a neural network learned something clever about prosody,
+    you have to rule out the boring explanation: that it just learned “long pause =
+    finished,” which is what a stopwatch already does for free.</p>
+    <p>So we built the dumbest possible competitor — a simple statistical model using
+    seven hand-measured quantities like “how long was the trailing silence.” If the
+    neural model cannot decisively beat this, we have reinvented the fixed timeout with
+    extra steps.</p>
+  </div>
+
+  <p>E0 is a logistic regression over seven features computed directly from frame RMS
+  energy: trailing-silence duration, speech duration, speech fraction, tail energy,
+  tail energy slope, mean energy, and pre-tail energy. Trained on 40,000 clips.</p>
+
+  <div class="stats">
+    <div class="stat"><span class="v">0.6309</span><span class="l">accuracy</span></div>
+    <div class="stat"><span class="v">0.6534</span><span class="l">PR-AUC</span></div>
+    <div class="stat"><span class="v">0.7481</span><span class="l">FPR@FNR5</span></div>
+    <div class="stat"><span class="v">0.5406</span><span class="l">acc, real audio only</span></div>
+  </div>
+
+  <p>Read that last tile carefully. On real human audio, the energy-and-duration
+  baseline scores <strong>0.5406</strong> — barely above chance on a balanced task, with
+  an ROC-AUC of 0.570. It does better on synthetic speech (0.6903) because TTS prosody
+  is regular enough to be partly predictable from energy alone.</p>
+
+  <div class="why">
+    <span class="lbl">What this establishes</span>
+    <p>Three things. First, the task is genuinely hard: pause duration and energy shape
+    carry almost no signal on real speech. Second, any neural result above ~0.63 is real
+    learning rather than a repackaged timeout. Third — and this is the reason the
+    baseline earns its place — the fitted coefficients show the model leaning on
+    <code>tail_energy</code> (−0.86), <code>pre_tail_energy</code> (+0.73), and
+    <code>tail_slope</code> (+0.69), while <code>trail_silence</code> gets a near-zero
+    +0.09. Even the linear baseline finds pause length nearly useless. That is a direct,
+    quantitative refutation of the fixed-timeout design.</p>
+  </div>
+</section>
+
+<section id="p21">
+  <div class="sec-head">
+    <div class="sec-num">21 — Measurement</div>
+    <h2>The ablation ladder</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>Instead of building one model with every idea in it and hoping, we build a ladder:
+    each rung adds exactly one change to the rung below. That way, when the number moves,
+    we know precisely which change moved it — and when a change makes things
+    <em>worse</em>, we find out instead of shipping it.</p>
+  </div>
+
+  <div class="tw">
+  <table>
+    <caption>Each configuration is a YAML file in <code>configs/</code>. Adjacent rungs
+    differ by one field, so every comparison isolates one variable.</caption>
+    <thead><tr><th>Run</th><th>Single change vs. the rung above</th><th class="num">Epochs</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td><strong>E0</strong></td><td>Logistic regression on 7 energy features</td><td class="num">—</td><td>Run</td></tr>
+      <tr><td><strong>E1</strong></td><td>Whisper encoder, <em>frozen</em>; train the head only</td><td class="num">4</td><td>Run (val only)</td></tr>
+      <tr><td><strong>E2</strong></td><td>Unfreeze the encoder — full fine-tune</td><td class="num">6</td><td>Run + tested</td></tr>
+      <tr><td><strong>E3</strong></td><td><code>+ indic_oversample: 4.0</code></td><td class="num">6</td><td>Run (val only)</td></tr>
+      <tr><td><strong>E4</strong></td><td><code>+ augment, specaug</code></td><td class="num">8</td><td>Run (val only)</td></tr>
+      <tr><td><strong>E5</strong></td><td><code>+ multitask, aux_weight 0.3</code></td><td class="num">8</td><td>Run + tested</td></tr>
+      <tr><td><strong>E6</strong></td><td>Swap architecture → conv-GRU, from scratch</td><td class="num">12</td><td>Run + tested</td></tr>
+      <tr><td><strong>E7</strong></td><td>Whisper architecture, random init</td><td class="num">10</td><td><span class="lose">Config exists — never run</span></td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <p>E1 and E2 together separate two questions that are usually conflated: <em>are
+  Whisper's frozen features good enough on their own?</em> (E1) and <em>how much does
+  adapting them add?</em> (E2). E7 was intended to isolate the value of pretraining
+  specifically, by holding the architecture constant and randomising the weights — it
+  is absent from the <code>LADDER</code> list in <code>run_all.py</code> and was never
+  executed, so that question remains open.</p>
+</section>
+
+<section id="p22">
+  <div class="sec-head">
+    <div class="sec-num">22 — Measurement</div>
+    <h2>Reading the results</h2>
+  </div>
+
+  <h3>Validation, per rung</h3>
+
+  <div class="tw">
+  <table>
+    <caption>Best epoch by PR-AUC on the 6,623-row validation split. FPR@FNR5 is the
+    headline; lower is better.</caption>
+    <thead><tr><th>Run</th><th class="num">Best epoch</th><th class="num">Acc</th><th class="num">PR-AUC</th><th class="num">FPR@FNR5</th><th>Verdict</th></tr></thead>
+    <tbody>
+      <tr><td>E1 frozen</td><td class="num">3 / 4</td><td class="num">0.9074</td><td class="num">0.9627</td><td class="num">0.1359</td><td>Frozen features already work</td></tr>
+      <tr><td>E2 fine-tune</td><td class="num">1 / 6</td><td class="num">0.9292</td><td class="num">0.9761</td><td class="num">0.0967</td><td><span class="win">Fine-tuning helps a lot</span></td></tr>
+      <tr><td>E3 + Indic 4×</td><td class="num">0 / 6</td><td class="num">0.9121</td><td class="num">0.9687</td><td class="num">0.1230</td><td><span class="lose">Regression — overfits</span></td></tr>
+      <tr><td>E4 + augment</td><td class="num">6 / 8</td><td class="num">0.9355</td><td class="num">0.9752</td><td class="num">0.0736</td><td><span class="win">Best FPR@FNR5 so far</span></td></tr>
+      <tr class="hi"><td>E5 + multi-task</td><td class="num">6 / 8</td><td class="num">0.9405</td><td class="num">0.9782</td><td class="num">0.0721</td><td><span class="win">Best overall</span></td></tr>
+      <tr><td>E6 conv-GRU</td><td class="num">10 / 12</td><td class="num">0.8412</td><td class="num">0.9106</td><td class="num">0.2948</td><td>Much smaller, much worse</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h4>The E3 story</h4>
+  <p>E3 is the most instructive rung, precisely because it failed. Adding <em>only</em>
+  4× Indic oversampling to E2 made everything worse. The per-epoch trace shows why:
+  training loss fell 0.276 → 0.136 → 0.092 → 0.060 → 0.039 → 0.032 while validation
+  PR-AUC peaked at epoch 0 and declined thereafter. That is textbook memorisation —
+  sampling with replacement at 4× weight means the model sees the same Indic clips
+  repeatedly and learns them rather than learning from them.</p>
+
+  <p>E4 adds augmentation on top of the same oversampling, and the trace inverts:
+  training loss stays high (0.367 → 0.130 over eight epochs) while validation FPR@FNR5
+  improves steadily, 0.137 → 0.074. Augmentation supplies the variation that makes
+  the repeated samples non-identical, converting a memorisation risk into extra
+  effective data.</p>
+
+  <div class="why">
+    <span class="lbl">Why this justifies the whole ladder methodology</span>
+    <p>Had we shipped “Indic oversampling + augmentation” as one change, we would have
+    concluded that oversampling was a good idea. It is not — <em>on its own it is a
+    regression</em>. It is only a good idea in the presence of augmentation. That
+    interaction is invisible without one-change-at-a-time ablation, and it is the kind
+    of thing that silently misleads the next person to touch the codebase.</p>
+  </div>
+
+  <h3>Test set, threshold tuned on validation</h3>
+
+  <div class="tw">
+  <table>
+    <caption>9,602-row test split. Threshold from <code>val</code>, applied unchanged.
+    <code>acc_endfiller</code> is the Hinglish target slice.</caption>
+    <thead><tr><th>Run</th><th class="num">Acc</th><th class="num">Acc real</th><th class="num">Acc hin</th><th class="num">Acc endfiller</th><th class="num">FPR@FNR5</th><th class="num">PR-AUC</th><th class="num">Thr</th></tr></thead>
+    <tbody>
+      <tr><td>E0 baseline</td><td class="num">0.6309</td><td class="num">0.5406</td><td class="num">0.7125</td><td class="num">0.7177</td><td class="num">0.7481</td><td class="num">0.6534</td><td class="num">0.500</td></tr>
+      <tr><td>E2 fine-tune</td><td class="num">0.9249</td><td class="num">0.9493</td><td class="num">0.9208</td><td class="num">0.9720</td><td class="num">0.0994</td><td class="num">0.9748</td><td class="num">0.421</td></tr>
+      <tr class="hi"><td>E5 multi-task</td><td class="num">0.9376</td><td class="num">0.9572</td><td class="num">0.9458</td><td class="num">0.9857</td><td class="num">0.0764</td><td class="num">0.9767</td><td class="num">0.433</td></tr>
+      <tr><td>E6 conv-GRU</td><td class="num">0.8252</td><td class="num">0.8359</td><td class="num">0.8271</td><td class="num">0.8759</td><td class="num">0.3039</td><td class="num">0.9061</td><td class="num">0.283</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h4>What the headline numbers say</h4>
+  <ul>
+    <li><strong>The neural models decisively beat the baseline.</strong> E5's FPR@FNR5
+    of 0.0764 against E0's 0.7481 is roughly a 10× reduction in interruptions at the
+    same latency guarantee. The concern that we had merely rebuilt a timeout is settled.</li>
+    <li><strong>E5 beats E2 on every column.</strong> Accuracy +1.3 points, real-audio
+    accuracy +0.8, Hindi +2.5, endfiller +1.4, and FPR@FNR5 down 23% relative
+    (0.0994 → 0.0764). Given that E5 adds Indic sampling, augmentation, and multi-task
+    heads over E2, this is the cumulative effect of three changes, not the multi-task
+    head alone.</li>
+    <li><strong>Real audio outperforms synthetic</strong> (0.9572 vs 0.9247). This is
+    the reassuring direction — it means the model is not living on TTS regularities.
+    The likely cause is that the real-audio corpora are English-only conversational
+    speech, an easier and more homogeneous distribution than 14 languages of TTS.</li>
+    <li><strong>Hindi at 0.9458</strong> is above the overall average and, among the five
+    largest language slices, second only to English (0.9585). Bengali (0.8690) and Marathi (0.8908)
+    are the weakest, which suggests the Indic gains are not uniform across the family.</li>
+  </ul>
+
+  <div class="flag">
+    <span class="lbl">How to read acc_endfiller honestly</span>
+    <p>Section 04 established that <code>P(complete | endfiller=True) = 0.0%</code> in
+    this dataset — the slice contains <em>no positive examples</em>. Its accuracy is
+    therefore exactly <code>1 − FPR</code>, and the eval table confirms it: n = 1,821,
+    acc 0.9857, fpr 0.0143, fnr reported as “—” because there is nothing to miss.</p>
+    <p>Two consequences. It is a genuinely meaningful number — it says the model
+    interrupts a filler-terminated utterance only 1.4% of the time, which is exactly the
+    failure mode the project set out to fix. But it is <strong>not</strong> evidence of
+    turn <em>understanding</em>, because a model that simply detects the acoustic
+    signature of a filler and outputs "incomplete" would score identically. The
+    complementary slice is the check: <code>endfiller=False</code> scores 0.8947 with
+    an FPR of 0.2534 — substantially worse — which confirms the model is not just
+    blanket-refusing to say "complete." Both numbers have to be read together.</p>
+  </div>
+
+  <h4>The Model B trade-off</h4>
+  <p>E6 is 187,652 parameters against E5's 7,862,020 — <strong>41.9× smaller</strong> —
+  and lands 11.2 accuracy points lower with a 4× worse FPR@FNR5. The trade-off is not favourable. The
+  honest conclusion from the experiment is that for this task the pretrained encoder is
+  doing substantial work that a small from-scratch model cannot replicate on 104k
+  training clips, and the "tiny alternative" is not a viable substitute at this data
+  scale. That is a real, reportable finding — the experiment was worth running and the
+  result is negative.</p>
+</section>
+
+<section id="p23">
+  <div class="sec-head">
+    <div class="sec-num">23 — Shipping</div>
+    <h2>Export to ONNX, and int8 quantization</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>A trained PyTorch model needs Python and PyTorch to run. ONNX is a portable
+    format that runs on a lean runtime in almost any language — which is what you want
+    inside a production voice pipeline.</p>
+    <p>Quantization then shrinks the file by storing each weight as an 8-bit whole
+    number instead of a 32-bit decimal. Usually that makes it about four times smaller
+    and somewhat faster. It did make it smaller. It did not make it faster — see the
+    next section.</p>
+  </div>
+
+  <p>Three deliberate choices in <code>export_onnx.py</code>:</p>
+
+  <div class="why">
+    <span class="lbl">Why the graph starts at the mel, not the waveform</span>
+    <p><code>torch.stft</code> exports unreliably across ONNX opsets — the operator
+    coverage varies by version and by runtime. Rather than fight it, the exported graph
+    takes <code>(1, 80, 800)</code> log-mel as input, and
+    <code>turndet/inference.py</code> owns the mel computation for training, evaluation,
+    and serving alike. The mel costs well under a millisecond; the portability is worth
+    far more.</p>
+  </div>
+
+  <div class="why">
+    <span class="lbl">Why the TorchScript exporter, not the dynamo one</span>
+    <p>torch ≥ 2.9's dynamo exporter writes weights to a side-car <code>.onnx.data</code>
+    file and emits a graph that onnxruntime's dynamic quantizer rejects with a
+    <code>ShapeInferenceError</code>. The code therefore passes <code>dynamo=False</code>
+    and falls back with a <code>TypeError</code> guard on older torch versions where the
+    argument does not exist. This was discovered by hitting the failure, not predicted.</p>
+  </div>
+
+  <div class="why">
+    <span class="lbl">Why quant_pre_process runs first</span>
+    <p>Graphs containing GRU or BatchNorm nodes fail dynamic quantization with a shape
+    inference error unless symbolic shape inference and constant folding run first.
+    <code>quant_pre_process(skip_symbolic_shape=False)</code> does that, wrapped in its
+    own try/except so a pre-process failure degrades to quantizing the raw graph rather
+    than aborting the export.</p>
+  </div>
+
+  <p>The wrapper also collapses the output to a single tensor —
+  <code>sigmoid(model(mel)["endpoint"])</code> — so the auxiliary heads never enter the
+  graph, and <code>dynamic_axes</code> keeps the batch dimension free for batched
+  serving.</p>
+</section>
+
+<section id="p24">
+  <div class="sec-head">
+    <div class="sec-num">24 — Shipping</div>
+    <h2>The latency result, reported as measured</h2>
+  </div>
+
+  <div class="tw">
+  <table>
+    <caption>Single-threaded (<code>intra_op_num_threads = 1</code>), 20 warm-up runs
+    discarded, p50/p95 over 200 runs. CPU: AMD Ryzen (Family 25 Model 116).</caption>
+    <thead><tr><th>Variant</th><th class="num">Params</th><th class="num">Size</th><th class="num">p50</th><th class="num">p95</th></tr></thead>
+    <tbody>
+      <tr><td>Whisper-tiny head, fp32 ONNX</td><td class="num">7.86 M</td><td class="num">31.5 MB</td><td class="num">120.0 ms</td><td class="num">129.8 ms</td></tr>
+      <tr><td>Whisper-tiny head, int8 ONNX</td><td class="num">7.86 M</td><td class="num"><span class="win">8.5 MB</span></td><td class="num"><span class="lose">218.4 ms</span></td><td class="num"><span class="lose">228.7 ms</span></td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="flag">
+    <span class="lbl">Two results that do not match expectations</span>
+    <p><strong>1. int8 is 1.8× slower than fp32,</strong> not faster. Dynamic
+    quantization stores weights as int8 but dequantizes at runtime, and if the
+    execution provider lacks fused int8 kernels for the operators in question, the
+    conversion overhead exceeds the arithmetic saving. The size reduction is real
+    (3.7×); the speed regression is real too. On this machine, the fp32 graph is the
+    one to ship unless memory is the binding constraint.</p>
+    <p><strong>2. 120 ms p50 is roughly 10× the reference.</strong> Pipecat's Smart Turn
+    v3 reports ~12 ms CPU inference for the same Whisper-tiny-encoder recipe at a
+    similar parameter count. The gap is not explained by anything measured here.
+    Plausible causes — none verified — include the single-thread constraint being
+    stricter than the reference's, a different ONNX Runtime build or execution provider,
+    the 400-position truncation not being reflected in the exported graph's static
+    shapes, or simply a slower CPU. This is an open item, not a resolved one.</p>
+  </div>
+
+  <div class="why">
+    <span class="lbl">Why the benchmark is built the way it is</span>
+    <p>Single-threaded, because a turn detector shares a CPU box with ASR and the rest
+    of the pipeline — it does not get the whole machine. Warm-up runs discarded, because
+    the first inferences pay for memory arena allocation and kernel selection and are
+    not representative. p50 <em>and</em> p95, because a conversational system is judged
+    on its bad moments, not its median. And the CPU model is printed next to the number,
+    because a latency figure without the machine it was measured on is not information.</p>
+  </div>
+</section>
+
+<section id="p25">
+  <div class="sec-head">
+    <div class="sec-num">25 — Shipping</div>
+    <h2>The inference path and the demo</h2>
+  </div>
+
+  <p><code>turndet/inference.py::TurnDetector</code> is the single entry point shared by
+  the Gradio demo, the benchmark, and any external integration. It accepts either an
+  ONNX file or a PyTorch checkpoint, so the demo works before anything has been
+  exported.</p>
+
+  <pre><code><span class="k">from</span> turndet.inference <span class="k">import</span> TurnDetector
+
+det = TurnDetector(<span class="s">"artifacts/turn_detector_int8.onnx"</span>, threshold=<span class="s">0.62</span>)
+r = det(wav_float32, sample_rate=<span class="s">16000</span>)   <span class="c"># last 8 s before the pause</span>
+<span class="k">if</span> r[<span class="s">"complete"</span>]:
+    respond()</code></pre>
+
+  <p>The call path normalises defensively — downmix to mono, peak-normalise if the input
+  exceeds ±1, resample if the sample rate differs, right-align to 8 s — then computes
+  the mel and runs the session. Three details are deliberate:</p>
+
+  <ul>
+    <li><strong>CPU single-thread is the default</strong>, with a comment stating that
+    <code>device="cuda"</code> is for interactive use only and its numbers must never be
+    quoted as the deployment figure.</li>
+    <li><strong>CUDA timing calls <code>torch.cuda.synchronize()</code></strong> before
+    stopping the clock. Without it, the measurement captures kernel <em>launch</em> time,
+    not execution — a classic way to report a 0.3 ms model that actually takes 40 ms.</li>
+    <li><strong>Missing execution providers raise an actionable error.</strong> The PyPI
+    <code>onnxruntime</code> wheel is CPU-only; asking for CUDA silently falls back in
+    most code. Here it raises with the exact pip commands to fix it.</li>
+  </ul>
+
+  <p>The Gradio app (<code>app.py</code>) wraps this with microphone and upload inputs,
+  and displays the verdict, both class probabilities, and the measured millisecond
+  count including the mel — so the latency shown to a user is the honest end-to-end
+  figure, not the model-only one.</p>
+</section>
+
+<section id="p26">
+  <div class="sec-head">
+    <div class="sec-num">26 — Rigour</div>
+    <h2>The smoke test</h2>
+  </div>
+
+  <div class="plain">
+    <span class="lbl">In plain English</span>
+    <p>Before spending hours downloading data and training, you want to know the whole
+    pipeline actually works end to end. So there is a test that invents its own audio —
+    procedurally generated clips whose “answer” is genuinely recoverable from the sound
+    — and runs the complete system on it in about two minutes, with no network and no
+    dataset.</p>
+  </div>
+
+  <p><code>scripts/smoke_test.py</code> builds a fake cache of 900 synthetic clips, then
+  exercises cache → splits → dataset → both architectures → training → evaluation →
+  ONNX export → torch/ONNX numeric parity. It asserts specifically the things that fail
+  <em>silently</em>:</p>
+
+  <ul>
+    <li><code>right_align</code> pads on the left — <code>np.allclose(aligned, [0,0,0,1,2,3])</code></li>
+    <li>Mel output shape is exactly <code>(B, 80, 800)</code> and all-finite</li>
+    <li>Attention weights sum to 1.0 within 1e-4</li>
+    <li><code>filler_mask</code> takes both values, and tracks <code>has_filler</code> exactly</li>
+    <li>The <code>filler unannotated</code> slice appears in the report, and
+    <code>endfiller=False</code> counts only annotated rows</li>
+    <li>FPR and FNR match hand-computed values on a six-row fixture</li>
+    <li>The model actually learns the synthetic task — <code>max(accs) &gt; 0.60</code></li>
+    <li>Torch and ONNX outputs agree within 1e-3</li>
+    <li>The cache directory is fully removable afterwards (a Windows memmap-handle trap)</li>
+  </ul>
+
+  <div class="why">
+    <span class="lbl">Why the synthetic task must be genuinely learnable</span>
+    <p>A smoke test that only checks shapes would pass on a model that learns nothing.
+    By generating clips whose label is actually recoverable from the audio and asserting
+    the model exceeds 60% accuracy, the test catches a broken loss, a detached graph, a
+    frozen optimiser, or a label misalignment — failures that produce perfectly-shaped
+    tensors and no error message.</p>
+  </div>
+
+  <p>Alongside it: every experiment is a YAML file with no code differences; seeds are
+  fixed across <code>random</code>, <code>numpy</code>, <code>torch</code>, and CUDA;
+  <code>load_config</code> rejects unknown keys with an explicit error rather than
+  silently ignoring a typo'd field; and the full run config is serialised into
+  <code>runs/&lt;name&gt;/config.json</code> next to the checkpoint.</p>
+</section>
+
+<section id="p27">
+  <div class="sec-head">
+    <div class="sec-num">27 — Rigour</div>
+    <h2>What is not finished</h2>
+  </div>
+
+  <p>Stated plainly, because a documentation page that only lists successes is not
+  documentation.</p>
+
+  <div class="tw">
+  <table>
+    <thead><tr><th>Gap</th><th>Consequence</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td><code>test_hin_real</code> is empty</td><td>The headline Hindi-real evaluation the project was designed around cannot be produced</td><td>Blocked by the dataset — needs recorded in-domain audio</td></tr>
+      <tr><td>All Hindi is TTS</td><td>Every Hindi number describes Google Chirp3 synthetic speech, not human Hinglish</td><td>Blocked by the dataset</td></tr>
+      <tr><td>E7 never ran</td><td>The value of Whisper pretraining specifically is unquantified</td><td>Config exists; add to <code>LADDER</code> and run</td></tr>
+      <tr><td>E1, E3, E4 not evaluated on test</td><td>The ablation table has three of seven rungs; only val numbers exist for the rest</td><td>Run <code>evaluate.py</code> per checkpoint</td></tr>
+      <tr><td>int8 is 1.8× slower</td><td>The quantized artefact saves size but costs latency on this CPU</td><td>Measured, unexplained</td></tr>
+      <tr><td>120 ms vs ~12 ms reference</td><td>10× gap against the published recipe</td><td>Unexplained; needs profiling</td></tr>
+      <tr><td>README ablation table is empty</td><td>The repo's front page still shows placeholder rows</td><td>Run <code>scripts/make_table.py</code> output into it</td></tr>
+      <tr><td>No streaming evaluation</td><td>Scored at pause candidates, not continuously; real time-to-response is unmeasured</td><td>Needs a dialogue-level harness</td></tr>
+      <tr><td><code>--holdout-sources</code> unused</td><td>Test is group-stratified but not source-disjoint, so generalisation is measured weakly</td><td>Supported; not exercised</td></tr>
+      <tr><td>README states Model B is ~0.5 M params</td><td>Actual is 187,652 — the size/latency table understates the trade-off by 2.6×</td><td>Corrected here; README not yet updated</td></tr>
+      <tr><td><code>aux_weight</code> unswept</td><td>0.3 is a convention, not an optimum</td><td>One-dimensional sweep</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h4>Highest-value next steps</h4>
+  <ol>
+    <li><strong>A hand-recorded in-domain Hinglish eval set.</strong> Everything else in
+    this list is secondary. Without real code-switched human audio, the central claim of
+    the project is supported only by synthetic speech.</li>
+    <li><strong>Finish the ladder</strong> — evaluate E1/E3/E4 on test and run E7 — so
+    the ablation table is complete and the pretraining contribution is quantified.</li>
+    <li><strong>Profile the 120 ms.</strong> A 10× gap against a published reference is
+    either a real deployment problem or a measurement artefact, and it matters which.</li>
+    <li><strong>Quantization-aware training</strong> instead of post-hoc dynamic
+    quantization, which may also resolve the int8 latency regression.</li>
+    <li><strong>Prosody channels</strong> — log-F0 and energy appended to the mel — since
+    pitch contour is the single most direct evidence for the task and the model currently
+    has to infer it from the spectrogram.</li>
+  </ol>
+</section>
+
+<section id="p28">
+  <div class="sec-head">
+    <div class="sec-num">28 — Reference</div>
+    <h2>Commands and file map</h2>
+  </div>
+
+  <h4>The whole pipeline</h4>
+  <pre><code><span class="c"># verify everything offline first — ~2 min, no network, no dataset</span>
+python scripts/smoke_test.py
+
+<span class="c"># the real thing: metadata → cache → splits → E0 → train ladder → eval → export → table</span>
+python scripts/run_all.py --target 120000
+
+<span class="c"># useful variants</span>
+python scripts/run_all.py --target 60000 --workers 4    <span class="c"># faster first pass</span>
+python scripts/run_all.py --from train                  <span class="c"># resume at a stage</span>
+python scripts/run_all.py --only metadata               <span class="c"># just the recon</span></code></pre>
+
+  <h4>Stage by stage</h4>
+  <pre><code>python -m turndet.data.metadata                       <span class="c"># recon, ~10 MB</span>
+python -m turndet.data.build_cache --target 120000    <span class="c"># audio for the subset</span>
+python -m turndet.data.splits                         <span class="c"># group-aware splits</span>
+python scripts/baseline_silence.py                    <span class="c"># E0</span>
+python train.py --config configs/E5_multitask.yaml
+python evaluate.py --ckpt runs/E5_multitask/best.pt --split test
+python export_onnx.py --ckpt runs/E5_multitask/best.pt --out artifacts
+python scripts/make_table.py
+python app.py --model artifacts/turn_detector_int8.onnx --threshold 0.62</code></pre>
+
+  <div class="flag">
+    <span class="lbl">The install order matters</span>
+    <p>torch must be installed from the CUDA index <em>before</em>
+    <code>requirements.txt</code>, or pip resolves the CPU-only wheel and every
+    experiment silently trains on CPU — turning hours into days with no error message.
+    <code>train.py</code> prints a loud four-line warning if it detects this, which is
+    the only signal you get.</p>
+  </div>
+
+  <pre><code>pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu130
+pip install -r requirements.txt
+python -c <span class="s">"import torch; print(torch.cuda.is_available())"</span>   <span class="c"># must print True</span></code></pre>
+
+  <h4>File map</h4>
+  <div class="tw">
+  <table>
+    <thead><tr><th>Path</th><th>Responsibility</th></tr></thead>
+    <tbody>
+      <tr><td><code>turndet/config.py</code></td><td>Every constant and <code>TrainConfig</code> — the single source of truth</td></tr>
+      <tr><td><code>turndet/audio.py</code></td><td>Log-mel front end + <code>right_align</code></td></tr>
+      <tr><td><code>turndet/augment.py</code></td><td>Speed / telephony / reverb / noise / SpecAugment</td></tr>
+      <tr><td><code>turndet/metrics.py</code></td><td>FPR@FNR, slice reports, the asymmetric-cost view</td></tr>
+      <tr><td><code>turndet/inference.py</code></td><td>One inference path for demo, bench, and integration</td></tr>
+      <tr><td><code>turndet/data/metadata.py</code></td><td>Columnar metadata pull + Day-0 recon</td></tr>
+      <tr><td><code>turndet/data/build_cache.py</code></td><td>Subset selection + flat int16 cache</td></tr>
+      <tr><td><code>turndet/data/splits.py</code></td><td>Group-aware splits, Hindi-real holdout</td></tr>
+      <tr><td><code>turndet/data/dataset.py</code></td><td>Dataset + Indic-weighted sampler</td></tr>
+      <tr><td><code>turndet/modeling/whisper_head.py</code></td><td>Model A + positional-embedding truncation</td></tr>
+      <tr><td><code>turndet/modeling/tiny_convgru.py</code></td><td>Model B + <code>build_model()</code></td></tr>
+      <tr><td><code>turndet/modeling/heads.py</code></td><td><code>AttentionPool</code> + <code>MultiTaskHead</code>, shared by both</td></tr>
+      <tr><td><code>train.py</code> · <code>evaluate.py</code> · <code>export_onnx.py</code> · <code>app.py</code></td><td>Entry points</td></tr>
+      <tr><td><code>configs/E1..E7.yaml</code></td><td>One file per ablation rung</td></tr>
+      <tr><td><code>scripts/smoke_test.py</code></td><td>End-to-end checks on synthetic audio, no network</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<footer class="end">
+  <p>Dataset and reference recipe from Pipecat's
+  <a href="https://github.com/pipecat-ai/smart-turn">smart-turn</a> project. This repo is
+  an independent re-implementation with a Hinglish focus; the training code, data
+  pipeline, augmentation, multi-task head, and evaluation are written from scratch here.</p>
+  <p>All numbers on this page are read directly from <code>results/</code>,
+  <code>runs/*/history.csv</code>, and <code>artifacts/latency.md</code> as committed —
+  none are estimates.</p>
+</footer>
+
+</main>
+</div>

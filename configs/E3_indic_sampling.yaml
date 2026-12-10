@@ -1,0 +1,12 @@
+cache_dir: cache/train
+splits_file: cache/splits.parquet
+epochs: 6
+batch_size: 32
+num_workers: 4
+amp_dtype: bf16
+wandb_project: ''
+out_dir: runs
+seed: 1337
+arch: whisper
+indic_oversample: 4.0
+name: E3_indic_sampling

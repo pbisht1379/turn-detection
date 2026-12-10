@@ -1,0 +1,31 @@
+# environments
+.venv/
+venv/
+.env
+.env.*
+
+# python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# data cache (~29 GB of decoded audio; rebuild with the scripts)
+cache/
+
+# older ONNX export (the shipped model lives in artifacts_final/)
+/artifacts/
+
+# training checkpoints (keep configs / history / val_slices, drop weights)
+runs/**/*.pt
+*.pth
+*.ckpt
+
+# experiment tracking / logs
+wandb/
+*.log
+
+# editor / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
